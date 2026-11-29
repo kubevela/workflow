@@ -35,7 +35,7 @@ func TestParseVersion(t *testing.T) {
 		require.NoError(t, err, in)
 		require.Equal(t, want, got, in)
 	}
-	for _, in := range []string{"", "1", "v1.x.0", "latest"} {
+	for _, in := range []string{"", "1", "v1.x.0", "latest", "99999999999999999999.0.0"} {
 		_, err := ParseVersion(in)
 		require.Error(t, err, in)
 	}

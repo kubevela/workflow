@@ -43,14 +43,18 @@ func ParseVersion(s string) (Version, error) {
 	if m == nil {
 		return Version{}, fmt.Errorf("%q is not a version (major.minor or major.minor.patch)", s)
 	}
-	n := func(p string) int {
+	var parts [3]int
+	for i, p := range m[1:4] {
 		if p == "" {
-			return 0
+			continue
 		}
-		i, _ := strconv.Atoi(p)
-		return i
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			return Version{}, fmt.Errorf("%q is not a version: %w", s, err)
+		}
+		parts[i] = n
 	}
-	return Version{n(m[1]), n(m[2]), n(m[3])}, nil
+	return Version{parts[0], parts[1], parts[2]}, nil
 }
 
 // Matches reports whether v meets every part the constraint names.
