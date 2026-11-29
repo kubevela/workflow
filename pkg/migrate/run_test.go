@@ -33,6 +33,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/yaml"
+
+	wfContext "github.com/kubevela/workflow/pkg/context"
 )
 
 // A migration that marks it ran by setting its own name in ConfigMap vela-system/touched.
@@ -143,6 +145,43 @@ func TestRun(t *testing.T) {
 		o.Timeout = 3 * time.Second
 		r.NoError(Run(ctx, cli, o))
 		r.Equal(map[string]string{"move": "1.20.15>2.0.8"}, cm(t, cli, "touched"))
+	})
+
+	t.Run("a phase other than pre or post is refused before anything runs", func(t *testing.T) {
+		r := require.New(t)
+		cli := setup(t, map[string]string{"move": touch("migration", "pre", "")}, map[string]string{"chartVersion": "1.20.15"})
+		r.EqualError(Run(ctx, cli, options("later", "2.0.8")), `phase "later": want pre or post`)
+		r.Empty(cm(t, cli, "touched"))
+		r.Empty(record(t, cli).Pending)
+	})
+
+	t.Run("with no Out, nothing is written", func(t *testing.T) {
+		r := require.New(t)
+		cli := setup(t, map[string]string{"move": touch("migration", "pre", "")}, map[string]string{"chartVersion": "1.20.15"})
+		o := options(PhasePre, "2.0.8")
+		o.Out = nil
+		r.NoError(Run(ctx, cli, o))
+		r.Equal(map[string]string{"move": "1.20.15>2.0.8"}, cm(t, cli, "touched"))
+	})
+
+	t.Run("with no Timeout, a step still gets its retries", func(t *testing.T) {
+		r := require.New(t)
+		late := strings.Replace(broken, "nope", "late", 1)
+		cli, _ := appearsAfterFirstRead(setup(t, map[string]string{"late": late}, map[string]string{"chartVersion": "1.20.15"}), "late")
+		o := options(PhasePre, "2.0.8")
+		o.Timeout = 0
+		r.NoError(Run(ctx, cli, o))
+		r.Equal(map[string]string{"x": "y"}, cm(t, cli, "late"))
+	})
+
+	t.Run("the workflow context storage is as it was after the run", func(t *testing.T) {
+		r := require.New(t)
+		cli := setup(t, map[string]string{"detect": detect1_20, "move": touch("migration", "pre", "")}, nil)
+		orig := wfContext.EnableInMemoryContext
+		t.Cleanup(func() { wfContext.EnableInMemoryContext = orig })
+		wfContext.EnableInMemoryContext = false
+		r.NoError(Run(ctx, cli, options(PhasePre, "2.0.8")))
+		r.False(wfContext.EnableInMemoryContext)
 	})
 
 	t.Run("each default the record lacks is written after the migrations, so one a migration wrote stays", func(t *testing.T) {

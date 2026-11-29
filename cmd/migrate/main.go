@@ -27,7 +27,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"time"
 
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -49,7 +48,7 @@ func main() {
 	flag.StringVar(&params, "params", "{}", "the addon's migration parameter, as JSON")
 	flag.StringVar(&extra, "context", "{}", "more context for every step, as a JSON object")
 	flag.StringVar(&defaults, "defaults", "{}", "record keys to set where the record has none, once the phase succeeds, as a JSON object of strings")
-	flag.DurationVar(&o.Timeout, "timeout", 10*time.Minute, "give up after this long, retries included")
+	flag.DurationVar(&o.Timeout, "timeout", migrate.DefaultTimeout, "give up after this long, retries included")
 	flag.Parse()
 	o.Phase = migrate.Phase(phase)
 	if o.Addon == "" || o.Target == "" || (o.Phase != migrate.PhasePre && o.Phase != migrate.PhasePost) {

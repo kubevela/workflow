@@ -54,19 +54,35 @@ type Options struct {
 	// Defaults are record keys written once the phase succeeds, each only where the record has none, so a value a
 	// migration wrote stays: the release an addon names, unless a takeover found another.
 	Defaults map[string]string
-	// Timeout bounds the whole run, retries included.
+	// Timeout bounds the whole run, retries included; zero is DefaultTimeout.
 	Timeout time.Duration
-	Out     io.Writer
+	// Out takes the plan and what a range resolved to; nil discards them.
+	Out io.Writer
 }
+
+// DefaultTimeout bounds a run whose Options set no Timeout.
+const DefaultTimeout = 10 * time.Minute
 
 // detectOutput is the step output a detect entry's version is read back from.
 const detectOutput = "version"
 
 // Run works out the version that runs, plans the phase's guards and migrations for the move to the target, runs them
 // as one workflow and records what ran. A guard's refusal, or a step still failing at the timeout, fails the run and
-// records nothing. The steps read and write through cli.
+// records nothing. The steps read and write through cli. The workflow context is kept in memory while Run runs, as
+// its WorkflowRuns exist only in this process, and the storage mode is set back as it was on return.
 func Run(ctx context.Context, cli client.Client, o Options) error {
+	if o.Phase != PhasePre && o.Phase != PhasePost {
+		return fmt.Errorf("phase %q: want pre or post", o.Phase)
+	}
+	if o.Out == nil {
+		o.Out = io.Discard
+	}
+	if o.Timeout <= 0 {
+		o.Timeout = DefaultTimeout
+	}
+	inMemory := wfContext.EnableInMemoryContext
 	wfContext.EnableInMemoryContext = true
+	defer func() { wfContext.EnableInMemoryContext = inMemory }()
 	ctx, cancel := context.WithTimeout(providertypes.WithKubeClient(ctx, cli), o.Timeout)
 	defer cancel()
 
