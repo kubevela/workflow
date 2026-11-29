@@ -18,6 +18,7 @@ package migrate
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -77,4 +78,10 @@ func TestResolve(t *testing.T) {
 	require.EqualError(t, err, "version ^2 is a range, and oci://registry.example.com/charts is an OCI repository, which has no index to resolve it from")
 	_, err = Resolve(ctx, http.DefaultClient, url+"missing/", "crossplane", "^2")
 	require.ErrorContains(t, err, "404")
+
+	limit := maxIndexBytes
+	t.Cleanup(func() { maxIndexBytes = limit })
+	maxIndexBytes = int64(len(repoIndex) - 1)
+	_, err = Resolve(ctx, http.DefaultClient, url, "crossplane", "^2")
+	require.EqualError(t, err, fmt.Sprintf("reading %sindex.yaml: the index is larger than %d bytes", url, maxIndexBytes))
 }

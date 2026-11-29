@@ -30,6 +30,9 @@ import (
 
 var exactRE = regexp.MustCompile(`^v?\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$`)
 
+// maxIndexBytes bounds the repository index Resolve reads, well above the largest public chart indexes.
+var maxIndexBytes int64 = 64 << 20
+
 // Resolve returns the chart version a target names: an exact version as it is, and a range as the newest version of
 // the chart in the repository's index that it matches. Helm, Flux and Argo CD pick from a range the same way, with the
 // same semver library, so this is the version they install.
@@ -57,9 +60,12 @@ func Resolve(ctx context.Context, hc *http.Client, repoURL, chart, target string
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("reading %s: %s", url, resp.Status)
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxIndexBytes+1))
 	if err != nil {
 		return "", fmt.Errorf("reading %s: %w", url, err)
+	}
+	if int64(len(body)) > maxIndexBytes {
+		return "", fmt.Errorf("reading %s: the index is larger than %d bytes", url, maxIndexBytes)
 	}
 	var idx struct {
 		Entries map[string][]struct {
