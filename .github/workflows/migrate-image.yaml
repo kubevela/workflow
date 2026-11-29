@@ -1,6 +1,7 @@
 name: MigrateImage
 
 # Publishes the migration runner to GHCR with the workflow's own token: latest from main, and each v* tag.
+# Both path lists are everything Dockerfile.migrate copies in.
 on:
   push:
     branches:
@@ -11,6 +12,7 @@ on:
       - "cmd/migrate/**"
       - "pkg/**"
       - "api/**"
+      - "version/**"
       - "go.mod"
       - "go.sum"
       - "Dockerfile.migrate"
@@ -18,7 +20,11 @@ on:
   pull_request:
     paths:
       - "cmd/migrate/**"
-      - "pkg/migrate/**"
+      - "pkg/**"
+      - "api/**"
+      - "version/**"
+      - "go.mod"
+      - "go.sum"
       - "Dockerfile.migrate"
       - ".github/workflows/migrate-image.yaml"
   workflow_dispatch: {}
@@ -36,11 +42,17 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Get the vars
         id: vars
+        # latest is main's alone; a dispatch from any other branch publishes nothing.
         run: |
-          if [[ ${GITHUB_REF} == refs/tags/* ]]; then
+          if [[ ${GITHUB_REF} == refs/tags/v* ]]; then
             echo "TAG=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
-          else
+          elif [[ ${GITHUB_REF} == refs/heads/main ]]; then
             echo "TAG=latest" >> $GITHUB_OUTPUT
+          elif [[ ${GITHUB_EVENT_NAME} == pull_request ]]; then
+            echo "TAG=pr-${{ github.event.number }}" >> $GITHUB_OUTPUT
+          else
+            echo "::error::publish from main or a v* tag, not ${GITHUB_REF}"
+            exit 1
           fi
           echo "GITVERSION=git-$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
       - name: Login ghcr.io
