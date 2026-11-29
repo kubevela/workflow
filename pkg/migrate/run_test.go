@@ -132,6 +132,16 @@ func TestRun(t *testing.T) {
 		r.Equal("crossplane", cm(t, cli, "crossplane-migrate")["release"], "keys the runner doesn't own are kept")
 	})
 
+	t.Run("steps act through the client Run is given", func(t *testing.T) {
+		r := require.New(t)
+		cli := setup(t, map[string]string{"move": touch("migration", "pre", "")}, map[string]string{"chartVersion": "1.20.15"})
+		singleton.KubeClient.Set(fakeClient())
+		o := options(PhasePre, "2.0.8")
+		o.Timeout = 3 * time.Second
+		r.NoError(Run(ctx, cli, o))
+		r.Equal(map[string]string{"move": "1.20.15>2.0.8"}, cm(t, cli, "touched"))
+	})
+
 	t.Run("each default the record lacks is written after the migrations, so one a migration wrote stays", func(t *testing.T) {
 		r := require.New(t)
 		cli := setup(t, map[string]string{"takeover": takeover}, map[string]string{"chartVersion": "1.20.15"})

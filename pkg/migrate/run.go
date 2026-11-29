@@ -34,6 +34,7 @@ import (
 	wfContext "github.com/kubevela/workflow/pkg/context"
 	"github.com/kubevela/workflow/pkg/executor"
 	"github.com/kubevela/workflow/pkg/generator"
+	providertypes "github.com/kubevela/workflow/pkg/providers/types"
 	"github.com/kubevela/workflow/pkg/types"
 )
 
@@ -63,10 +64,10 @@ const detectOutput = "version"
 
 // Run works out the version that runs, plans the phase's guards and migrations for the move to the target, runs them
 // as one workflow and records what ran. A guard's refusal, or a step still failing at the timeout, fails the run and
-// records nothing.
+// records nothing. The steps read and write through cli.
 func Run(ctx context.Context, cli client.Client, o Options) error {
 	wfContext.EnableInMemoryContext = true
-	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
+	ctx, cancel := context.WithTimeout(providertypes.WithKubeClient(ctx, cli), o.Timeout)
 	defer cancel()
 
 	for k := range o.Defaults {
