@@ -95,6 +95,10 @@ func Run(ctx context.Context, cli client.Client, o Options) error {
 		return fmt.Errorf("the target: %w", err)
 	}
 
+	if o.Phase == PhasePost && rec.Pending != "" && rec.Pending != o.Target {
+		return fmt.Errorf("the pre phase ran for %s, not %s: run pre for %s first", rec.Pending, o.Target, o.Target)
+	}
+
 	from := rec.ChartVersion
 	switch {
 	case o.Phase == PhasePost && rec.Pending == o.Target:
