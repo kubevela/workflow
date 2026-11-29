@@ -90,6 +90,18 @@ func TestPlan(t *testing.T) {
 		r.Equal([]string{"addon-guard", "user-guard", "addon-move", "user-move"}, names(got))
 	})
 
+	t.Run("by name within each group, whatever order they come in", func(t *testing.T) {
+		r := require.New(t)
+		got, err := Plan([]Entry{
+			entry("z-move", KindMigration, true),
+			entry("a-move", KindMigration, true),
+			entry("z-guard", KindGuard, false),
+			entry("a-guard", KindGuard, false),
+		}, Selection{Phase: PhasePre, From: from, To: to, Params: on()})
+		r.NoError(err)
+		r.Equal([]string{"a-guard", "z-guard", "a-move", "z-move"}, names(got))
+	})
+
 	t.Run("only the phase asked for", func(t *testing.T) {
 		got, err := Plan([]Entry{
 			entry("pre", KindMigration, true),
@@ -162,6 +174,37 @@ func TestPlan(t *testing.T) {
 		}, Selection{Phase: PhasePre, From: from, To: to, Params: on()})
 		require.NoError(t, err)
 		require.Equal(t, []string{"a", "mine", "b", "c"}, names(got))
+	})
+
+	t.Run("after follows a chain", func(t *testing.T) {
+		got, err := Plan([]Entry{
+			entry("a", KindMigration, true, func(e *Entry) { e.After = "b" }),
+			entry("b", KindMigration, true, func(e *Entry) { e.After = "c" }),
+			entry("c", KindMigration, true),
+			entry("d", KindMigration, true),
+		}, Selection{Phase: PhasePre, From: from, To: to, Params: on()})
+		require.NoError(t, err)
+		require.Equal(t, []string{"c", "b", "a", "d"}, names(got))
+	})
+
+	t.Run("two after the same entry follow it in name order", func(t *testing.T) {
+		got, err := Plan([]Entry{
+			entry("a", KindMigration, true),
+			entry("b", KindMigration, true),
+			entry("x", KindMigration, false, func(e *Entry) { e.After = "a" }),
+			entry("y", KindMigration, false, func(e *Entry) { e.After = "a" }),
+		}, Selection{Phase: PhasePre, From: from, To: to, Params: on()})
+		require.NoError(t, err)
+		require.Equal(t, []string{"a", "x", "y", "b"}, names(got))
+	})
+
+	t.Run("afters that loop are refused", func(t *testing.T) {
+		_, err := Plan([]Entry{
+			entry("a", KindMigration, true, func(e *Entry) { e.After = "b" }),
+			entry("b", KindMigration, true, func(e *Entry) { e.After = "a" }),
+			entry("c", KindMigration, true),
+		}, Selection{Phase: PhasePre, From: from, To: to, Params: on()})
+		require.EqualError(t, err, "migrations a, b: their afters loop")
 	})
 
 	t.Run("after an entry not in this plan keeps its place", func(t *testing.T) {

@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -169,6 +170,7 @@ func Plan(entries []Entry, sel Selection) ([]Entry, error) {
 	}
 	var plan []Entry
 	for _, g := range groups {
+		sort.Slice(g, func(i, j int) bool { return g[i].Name < g[j].Name })
 		plan = append(plan, g...)
 	}
 	return place(plan)
@@ -200,42 +202,57 @@ func wrap(e Entry, field string, err error) error {
 	return fmt.Errorf("%s %s: %s: %w", e.Kind, e.Name, field, err)
 }
 
-// place moves each entry with After once, so a cycle of Afters can't loop.
+// place puts each migration whose After names an entry in the plan just after that entry, a chain of Afters
+// included, and keeps every other entry where it is. Several after one entry follow it in plan order.
 func place(plan []Entry) ([]Entry, error) {
-	moved := map[string]bool{}
-	for i := 0; i < len(plan); i++ {
-		e := plan[i]
-		if e.Kind != KindMigration || e.After == "" || moved[e.Name] {
+	in := map[string]bool{}
+	for _, e := range plan {
+		in[e.Name] = true
+	}
+	var roots []Entry
+	followers := map[string][]Entry{}
+	for _, e := range plan {
+		if e.Kind == KindMigration && in[e.After] {
+			followers[e.After] = append(followers[e.After], e)
+		} else {
+			roots = append(roots, e)
+		}
+	}
+	out := make([]Entry, 0, len(plan))
+	var add func(e Entry)
+	add = func(e Entry) {
+		out = append(out, e)
+		for _, f := range followers[e.Name] {
+			add(f)
+		}
+	}
+	for _, e := range roots {
+		add(e)
+	}
+	if len(out) < len(plan) {
+		placed := map[string]bool{}
+		for _, e := range out {
+			placed[e.Name] = true
+		}
+		var looped []Entry
+		for _, e := range plan {
+			if !placed[e.Name] {
+				looped = append(looped, e)
+			}
+		}
+		return nil, fmt.Errorf("migrations %s: their afters loop", describe(looped))
+	}
+	for i, e := range out {
+		if e.Kind != KindMigration {
 			continue
 		}
-		moved[e.Name] = true
-		at := index(plan, e.After)
-		if at < 0 || at == i-1 {
-			continue
-		}
-		rest := append(append([]Entry{}, plan[:i]...), plan[i+1:]...)
-		at = index(rest, e.After)
-		for _, g := range rest[at+1:] {
+		for _, g := range out[i+1:] {
 			if g.Kind == KindGuard {
 				return nil, fmt.Errorf("migration %s: after %s would run it before guard %s; a migration runs after every guard", e.Name, e.After, g.Name)
 			}
 		}
-		placed := append(append(rest[:at+1:at+1], e), rest[at+1:]...)
-		plan = placed
-		if at+1 < i {
-			i = at + 1
-		}
 	}
-	return plan, nil
-}
-
-func index(plan []Entry, name string) int {
-	for i, e := range plan {
-		if e.Name == name {
-			return i
-		}
-	}
-	return -1
+	return out, nil
 }
 
 // describe joins entry names for a message.
