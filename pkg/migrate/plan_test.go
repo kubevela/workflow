@@ -182,6 +182,16 @@ func TestPlan(t *testing.T) {
 		require.EqualError(t, err, "migration mine: after guard would run it before guard other-guard; a migration runs after every guard")
 	})
 
+	t.Run("only a migration's after and replaces count", func(t *testing.T) {
+		got, err := Plan([]Entry{
+			entry("guard", KindGuard, true, func(e *Entry) { e.After = "move" }),
+			entry("detect", KindDetect, true, func(e *Entry) { e.Replaces = "move" }),
+			entry("move", KindMigration, true),
+		}, Selection{Phase: PhasePre, From: from, To: to, Params: on()})
+		require.NoError(t, err)
+		require.Equal(t, []string{"guard", "move"}, names(got))
+	})
+
 	t.Run("detect entries are never planned", func(t *testing.T) {
 		got, err := Plan([]Entry{entry("detect", KindDetect, true), entry("guard", KindGuard, true)},
 			Selection{Phase: PhasePre, From: from, To: to, Params: on()})

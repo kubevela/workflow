@@ -139,7 +139,7 @@ type Selection struct {
 func Plan(entries []Entry, sel Selection) ([]Entry, error) {
 	replaced := map[string]bool{}
 	for _, e := range entries {
-		if e.Replaces != "" {
+		if e.Kind == KindMigration && e.Replaces != "" {
 			replaced[e.Replaces] = true
 		}
 	}
@@ -205,7 +205,7 @@ func place(plan []Entry) ([]Entry, error) {
 	moved := map[string]bool{}
 	for i := 0; i < len(plan); i++ {
 		e := plan[i]
-		if e.After == "" || moved[e.Name] {
+		if e.Kind != KindMigration || e.After == "" || moved[e.Name] {
 			continue
 		}
 		moved[e.Name] = true
@@ -215,11 +215,9 @@ func place(plan []Entry) ([]Entry, error) {
 		}
 		rest := append(append([]Entry{}, plan[:i]...), plan[i+1:]...)
 		at = index(rest, e.After)
-		if e.Kind == KindMigration {
-			for _, g := range rest[at+1:] {
-				if g.Kind == KindGuard {
-					return nil, fmt.Errorf("migration %s: after %s would run it before guard %s; a migration runs after every guard", e.Name, e.After, g.Name)
-				}
+		for _, g := range rest[at+1:] {
+			if g.Kind == KindGuard {
+				return nil, fmt.Errorf("migration %s: after %s would run it before guard %s; a migration runs after every guard", e.Name, e.After, g.Name)
 			}
 		}
 		placed := append(append(rest[:at+1:at+1], e), rest[at+1:]...)

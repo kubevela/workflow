@@ -135,6 +135,14 @@ func TestLoad(t *testing.T) {
 			objs: []client.Object{migrations("crossplane-migrations", "crossplane", Format, map[string]string{"x": "kind: guard\nphase: post\ndescription: d\ntemplate: t\n"})},
 			err:  `ConfigMap vela-system/crossplane-migrations: entry x: a guard runs in the pre phase only`,
 		},
+		"a guard with after": {
+			objs: []client.Object{migrations("crossplane-migrations", "crossplane", Format, map[string]string{"x": "kind: guard\nafter: move\ndescription: d\ntemplate: t\n"})},
+			err:  `ConfigMap vela-system/crossplane-migrations: entry x: after is for a migration, not a guard`,
+		},
+		"a detect with replaces": {
+			objs: []client.Object{migrations("crossplane-migrations", "crossplane", Format, map[string]string{"x": "kind: detect\nreplaces: move\ndescription: d\ntemplate: t\n"})},
+			err:  `ConfigMap vela-system/crossplane-migrations: entry x: replaces is for a migration, not a detect`,
+		},
 		"no description": {
 			objs: []client.Object{migrations("crossplane-migrations", "crossplane", Format, map[string]string{"x": "kind: guard\ntemplate: t\n"})},
 			err:  `ConfigMap vela-system/crossplane-migrations: entry x: description is required`,

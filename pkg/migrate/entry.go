@@ -156,6 +156,14 @@ func parseEntry(name, data string) (Entry, error) {
 	default:
 		return e, fmt.Errorf("phase is %q; want pre or post", e.Phase)
 	}
+	if e.Kind != KindMigration {
+		if e.After != "" {
+			return e, fmt.Errorf("after is for a migration, not a %s", e.Kind)
+		}
+		if e.Replaces != "" {
+			return e, fmt.Errorf("replaces is for a migration, not a %s", e.Kind)
+		}
+	}
 	if e.Description == "" {
 		return e, fmt.Errorf("description is required")
 	}
