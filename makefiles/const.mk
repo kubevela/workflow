@@ -1,6 +1,7 @@
 # Image URL to use all building/pushing image targets
 IMG     ?= oamdev/vela-workflow
 IMG_TAG ?= latest
+MIGRATE_IMG ?= ghcr.io/kubevela/workflow-migrate
 OS      ?= linux
 ARCH    ?= amd64
 # ENVTEST_K8S_VERSION refers to the version of kubebuilder assets to be downloaded by envtest binary.

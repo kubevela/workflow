@@ -86,6 +86,10 @@ image-load:
 	docker build -t ${IMG}:${IMG_TAG} -f Dockerfile.e2e .
 	k3d image import ${IMG}:${IMG_TAG} || { echo >&2 "kind not installed or error loading image: ${IMG}:${IMG_TAG}"; exit 1; }
 
+.PHONY: docker-build-migrate
+docker-build-migrate: ## Build the migration runner's image.
+	docker build --build-arg=VERSION=$(VELA_VERSION) --build-arg=GITVERSION=$(GIT_COMMIT) -t ${MIGRATE_IMG}:${IMG_TAG} -f Dockerfile.migrate .
+
 .PHONY: docker-push
 docker-push: ## Push docker image with the manager.
 	docker push ${IMG}:${IMG_TAG}
