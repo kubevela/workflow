@@ -1,0 +1,73 @@
+name: MigrateImage
+
+# Publishes the migration runner to GHCR with the workflow's own token: latest from main, and each v* tag.
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+    paths:
+      - "cmd/migrate/**"
+      - "pkg/**"
+      - "api/**"
+      - "go.mod"
+      - "go.sum"
+      - "Dockerfile.migrate"
+      - ".github/workflows/migrate-image.yaml"
+  pull_request:
+    paths:
+      - "cmd/migrate/**"
+      - "pkg/migrate/**"
+      - "Dockerfile.migrate"
+      - ".github/workflows/migrate-image.yaml"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Get the vars
+        id: vars
+        run: |
+          if [[ ${GITHUB_REF} == refs/tags/* ]]; then
+            echo "TAG=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+          else
+            echo "TAG=latest" >> $GITHUB_OUTPUT
+          fi
+          echo "GITVERSION=git-$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+      - name: Login ghcr.io
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          driver-opts: image=moby/buildkit:v0.34.2@sha256:c5f8862f52499773af85bc07695b2379ef08e8002352b0df2c4864c91d78dabe
+      # On a pull request it only builds, so a broken Dockerfile.migrate fails there rather than on main.
+      - uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
+        name: Build and push workflow-migrate
+        with:
+          context: .
+          file: ./Dockerfile.migrate
+          labels: |-
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.description=Runs a KubeVela addon's checks and migrations around its chart
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          build-args: |
+            VERSION=${{ steps.vars.outputs.TAG }}
+            GITVERSION=${{ steps.vars.outputs.GITVERSION }}
+          tags: |-
+            ghcr.io/${{ github.repository_owner }}/workflow-migrate:${{ steps.vars.outputs.TAG }}
