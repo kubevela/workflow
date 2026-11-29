@@ -21,14 +21,17 @@ import (
 	"context"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/kubevela/pkg/util/singleton"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/yaml"
 )
 
@@ -302,15 +305,12 @@ template: |
 	t.Run("a step that errors is retried after the backoff, and carries on once it can", func(t *testing.T) {
 		r := require.New(t)
 		late := strings.Replace(broken, "nope", "late", 1)
-		cli := setup(t, map[string]string{"late": late}, map[string]string{"chartVersion": "1.20.15"})
-		go func() {
-			time.Sleep(500 * time.Millisecond)
-			_ = cli.Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "late", Namespace: "vela-system"}})
-		}()
+		cli, misses := appearsAfterFirstRead(setup(t, map[string]string{"late": late}, map[string]string{"chartVersion": "1.20.15"}), "late")
 		o := options(PhasePre, "2.0.8")
 		o.Timeout = 10 * time.Second
 		r.NoError(Run(ctx, cli, o))
 		r.Equal(map[string]string{"x": "y"}, cm(t, cli, "late"))
+		r.Equal(int32(1), misses.Load(), "the first attempt found nothing")
 	})
 
 	t.Run("a step that errors is retried until the timeout, then fails the run", func(t *testing.T) {
@@ -323,6 +323,23 @@ template: |
 		r.ErrorContains(err, "broken")
 		r.Empty(record(t, cli).Pending)
 	})
+}
+
+// appearsAfterFirstRead wraps cli so the first read of ConfigMap vela-system/<name> finds nothing and then creates
+// it: the step reading it fails once, and its retry finds it. misses counts the reads that found nothing.
+func appearsAfterFirstRead(cli client.Client, name string) (client.Client, *atomic.Int32) {
+	misses := &atomic.Int32{}
+	return interceptor.NewClient(cli.(client.WithWatch), interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			err := c.Get(ctx, key, obj, opts...)
+			if key.Name == name && kerrors.IsNotFound(err) && misses.Add(1) == 1 {
+				if cerr := c.Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: key.Namespace}}); cerr != nil {
+					return cerr
+				}
+			}
+			return err
+		},
+	}), misses
 }
 
 func keys[V any](m map[string]V) []string {
