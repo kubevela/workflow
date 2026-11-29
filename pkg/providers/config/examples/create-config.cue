@@ -10,7 +10,7 @@ create: config.#CreateConfig & {
 			registry: "registry.example.com"
 			auth: {
 				username: "deployer"
-				password: "s3cret"
+				password: "<password>"
 			}
 		}
 	}

@@ -8,9 +8,12 @@ put: http.#HTTPPut & {
 			body: "{\"enabled\": true}"
 			header: "Content-Type": "application/json"
 		}
-		tls_config: {
-			secret:    "api-client-tls"
-			namespace: "default"
-		}
+		// Read from the step's own namespace.
+		tls_config: secret: "api-client-tls"
 	}
+}
+
+replaced: *false | bool
+if put.$returns != _|_ {
+	replaced: put.$returns.statusCode == 200 || put.$returns.statusCode == 204
 }

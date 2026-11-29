@@ -3,7 +3,7 @@ import "vela/kube"
 
 applyAll: kube.#ApplyInParallel & {
 	$params: {
-		cluster: "prod-eu"
+		cluster: "cluster-a"
 		value: [{
 			apiVersion: "v1"
 			kind:       "ConfigMap"
@@ -16,4 +16,9 @@ applyAll: kube.#ApplyInParallel & {
 			stringData: apiKey: "changeme"
 		}]
 	}
+}
+
+applied: [...string]
+if applyAll.$returns.value != _|_ {
+	applied: [for o in applyAll.$returns.value {o.metadata.name}]
 }

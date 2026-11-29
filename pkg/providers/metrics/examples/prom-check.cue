@@ -6,7 +6,8 @@ import (
 
 check: metrics.#PromCheck & {
 	$params: {
-		query:          "sum(rate(http_requests_total{app=\"web\",code=~\"5..\"}[1m])) / sum(rate(http_requests_total{app=\"web\"}[1m]))"
+		// With no traffic in the window the ratio has no value, so it counts as 0 rather than failing the check.
+		query:          "(sum(rate(http_requests_total{app=\"web\",code=~\"5..\"}[1m])) or vector(0)) / (sum(rate(http_requests_total{app=\"web\"}[1m])) > 0) or vector(0)"
 		metricEndpoint: "http://prometheus-server.o11y-system.svc:9090"
 		condition:      "< 0.01"
 		duration:       "5m"

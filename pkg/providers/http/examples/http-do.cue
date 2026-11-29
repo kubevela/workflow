@@ -1,4 +1,4 @@
-// Send a request with the method chosen at runtime, a timeout and a header, then read the status code.
+// Send a POST with a timeout and a header, then check the status code.
 import "vela/http"
 
 call: http.#HTTPDo & {

@@ -9,6 +9,7 @@ get: http.#HTTPGet & {
 }
 
 latest: *"" | string
-if get.$returns != _|_ {
+// An error response may not be JSON, so only a 200 is decoded.
+if get.$returns != _|_ if get.$returns.statusCode == 200 {
 	latest: json.Unmarshal(get.$returns.body).version
 }

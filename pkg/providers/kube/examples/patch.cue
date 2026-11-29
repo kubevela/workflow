@@ -11,3 +11,8 @@ scale: kube.#Patch & {
 		patch: spec: replicas: 3
 	}
 }
+
+replicas: *0 | int
+if scale.$returns.result != _|_ {
+	replicas: scale.$returns.result.spec.replicas
+}

@@ -1,6 +1,8 @@
-// Save a value in the workflow context so a later step can read it back by the same path.
+// Save a value in the workflow context in one step, and read it back by the same path in a later one. The two calls
+// are shown together here; within one step, actions run as their inputs allow, so put each in its own step.
 import "vela/builtin"
 
+// In the first step:
 save: builtin.#DoVar & {
 	$params: {
 		method: "Put"
@@ -9,6 +11,7 @@ save: builtin.#DoVar & {
 	}
 }
 
+// In a later step:
 load: builtin.#DoVar & {
 	$params: {
 		method: "Get"

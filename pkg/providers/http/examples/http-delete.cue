@@ -10,3 +10,8 @@ del: http.#HTTPDelete & {
 		}
 	}
 }
+
+deleted: *false | bool
+if del.$returns != _|_ {
+	deleted: del.$returns.statusCode == 204 || del.$returns.statusCode == 404
+}

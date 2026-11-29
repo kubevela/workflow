@@ -12,9 +12,11 @@ deployment: kube.#Read & {
 	}
 }
 
+// readyReplicas is left out while none are ready, and a Deployment scaled to zero never sets it.
 ready: *false | bool
-if deployment.$returns != _|_ if deployment.$returns.value.status != _|_ if deployment.$returns.value.status.readyReplicas != _|_ {
-	ready: deployment.$returns.value.status.readyReplicas == deployment.$returns.value.spec.replicas
+if deployment.$returns != _|_ if deployment.$returns.value.status != _|_ {
+	let status = deployment.$returns.value.status
+	ready: [if status.readyReplicas != _|_ {status.readyReplicas}, 0][0] == deployment.$returns.value.spec.replicas
 }
 
 wait: builtin.#ConditionalWait & {

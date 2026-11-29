@@ -21,3 +21,8 @@ patched: util.#PatchK8sObject & {
 		}
 	}
 }
+
+containers: [...string]
+if patched.$returns.result != _|_ {
+	containers: [for c in patched.$returns.result.spec.template.spec.containers {c.name}]
+}
