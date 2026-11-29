@@ -9,7 +9,7 @@ read: kube.#Read & {
 	$params: value: {
 		apiVersion: "v1"
 		kind:       "Secret"
-		metadata: {name: "db-credentials", namespace: "default"}
+		metadata: {name: "db-credentials", namespace: context.namespace}
 	}
 }
 
