@@ -17,11 +17,17 @@ limitations under the License.
 package context
 
 import (
+	"context"
+	"errors"
 	"testing"
 
+	"cuelang.org/go/cue/cuecontext"
+	"github.com/crossplane/crossplane-runtime/v2/pkg/test"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/kubevela/pkg/util/singleton"
 )
 
 func newStoreForTest() *inMemoryContextStorage {
@@ -57,4 +63,36 @@ func TestDeleteInMemoryContext(t *testing.T) {
 	// Deleting something that was never stored is a no-op.
 	store.DeleteInMemoryContext("missing", "prod")
 	r.Nil(store.GetInMemoryContext(generateStoreName("missing"), "prod"))
+}
+
+func TestWorkflowContextInMemory(t *testing.T) {
+	r := require.New(t)
+	ctx := context.Background()
+
+	origEnabled, origStore := EnableInMemoryContext, MemStore
+	t.Cleanup(func() { EnableInMemoryContext, MemStore = origEnabled, origStore })
+	EnableInMemoryContext = true
+	MemStore = newStoreForTest()
+
+	// With in-memory context enabled, the context must not be read from, created in or patched in the API server.
+	errUnexpected := errors.New("unexpected API server call")
+	singleton.KubeClient.Set(&test.MockClient{
+		MockGet:    test.NewMockGetFn(errUnexpected),
+		MockCreate: test.NewMockCreateFn(errUnexpected),
+		MockPatch:  test.NewMockPatchFn(errUnexpected),
+	})
+
+	wfCtx, err := NewContext(ctx, "prod", "app", nil)
+	r.NoError(err)
+	r.NoError(wfCtx.SetVar(cuecontext.New().CompileString(`"hello"`), "greeting"))
+	r.NoError(wfCtx.Commit(ctx))
+	r.NotNil(MemStore.GetInMemoryContext(generateStoreName("app"), "prod"))
+
+	loaded, err := LoadContext(ctx, "prod", "app", generateStoreName("app"))
+	r.NoError(err)
+	v, err := loaded.GetVar("greeting")
+	r.NoError(err)
+	s, err := v.String()
+	r.NoError(err)
+	r.Equal("hello", s)
 }
