@@ -21,6 +21,7 @@ import (
 	"context"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -181,6 +182,28 @@ func TestRun(t *testing.T) {
 		t.Cleanup(func() { wfContext.EnableInMemoryContext = orig })
 		wfContext.EnableInMemoryContext = false
 		r.NoError(Run(ctx, cli, options(PhasePre, "2.0.8")))
+		r.False(wfContext.EnableInMemoryContext)
+	})
+
+	t.Run("a Run that returns while another is under way leaves the context in memory for it", func(t *testing.T) {
+		r := require.New(t)
+		orig := wfContext.EnableInMemoryContext
+		t.Cleanup(func() { wfContext.EnableInMemoryContext = orig })
+		wfContext.EnableInMemoryContext = false
+		start := func() (release chan struct{}, done chan error) {
+			entered, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+			cli := heldOnRecordRead(setup(t, map[string]string{}, nil), entered, release)
+			go func() { done <- Run(ctx, cli, options(PhasePre, "2.0.8")) }()
+			<-entered
+			return release, done
+		}
+		releaseA, doneA := start()
+		releaseB, doneB := start()
+		close(releaseA)
+		r.NoError(<-doneA)
+		r.True(wfContext.EnableInMemoryContext, "the other Run is still under way")
+		close(releaseB)
+		r.NoError(<-doneB)
 		r.False(wfContext.EnableInMemoryContext)
 	})
 
@@ -379,6 +402,22 @@ func appearsAfterFirstRead(cli client.Client, name string) (client.Client, *atom
 			return err
 		},
 	}), misses
+}
+
+// heldOnRecordRead holds the first read of the record, saying so on entered, until release is closed.
+func heldOnRecordRead(cli client.Client, entered, release chan struct{}) client.Client {
+	var once sync.Once
+	return interceptor.NewClient(cli.(client.WithWatch), interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if key.Name == "crossplane-migrate" {
+				once.Do(func() {
+					close(entered)
+					<-release
+				})
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	})
 }
 
 func keys[V any](m map[string]V) []string {

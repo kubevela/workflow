@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sync"
 	"time"
 
 	oamv1alpha1 "github.com/kubevela/pkg/apis/oam/v1alpha1"
@@ -69,7 +70,8 @@ const detectOutput = "version"
 // Run works out the version that runs, plans the phase's guards and migrations for the move to the target, runs them
 // as one workflow and records what ran. A guard's refusal, or a step still failing at the timeout, fails the run and
 // records nothing. The steps read and write through cli. The workflow context is kept in memory while Run runs, as
-// its WorkflowRuns exist only in this process, and the storage mode is set back as it was on return.
+// its WorkflowRuns exist only in this process, and the storage mode is set back as it was once the last Run under way
+// returns.
 func Run(ctx context.Context, cli client.Client, o Options) error {
 	if o.Phase != PhasePre && o.Phase != PhasePost {
 		return fmt.Errorf("phase %q: want pre or post", o.Phase)
@@ -80,9 +82,7 @@ func Run(ctx context.Context, cli client.Client, o Options) error {
 	if o.Timeout <= 0 {
 		o.Timeout = DefaultTimeout
 	}
-	inMemory := wfContext.EnableInMemoryContext
-	wfContext.EnableInMemoryContext = true
-	defer func() { wfContext.EnableInMemoryContext = inMemory }()
+	defer keepInMemory()()
 	ctx, cancel := context.WithTimeout(providertypes.WithKubeClient(ctx, cli), o.Timeout)
 	defer cancel()
 
@@ -168,6 +168,31 @@ func Run(ctx context.Context, cli client.Client, o Options) error {
 		return err
 	}
 	return writeDefaults(ctx, cli, o.Namespace, recordName, o.Defaults)
+}
+
+// inMemory counts the Runs under way, as the storage mode is one setting for the whole process.
+var inMemory struct {
+	sync.Mutex
+	runs int
+	was  bool
+}
+
+// keepInMemory keeps the workflow context in memory until the returned func has been called once for each call.
+func keepInMemory() (release func()) {
+	inMemory.Lock()
+	defer inMemory.Unlock()
+	if inMemory.runs == 0 {
+		inMemory.was = wfContext.EnableInMemoryContext
+		wfContext.EnableInMemoryContext = true
+	}
+	inMemory.runs++
+	return func() {
+		inMemory.Lock()
+		defer inMemory.Unlock()
+		if inMemory.runs--; inMemory.runs == 0 {
+			wfContext.EnableInMemoryContext = inMemory.was
+		}
+	}
 }
 
 // checkParams refuses a parameter for an entry none of the loaded ConfigMaps has, such as a misspelt name, which
