@@ -27,11 +27,17 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	k8stypes "k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	crfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/kubevela/pkg/cel"
+	pkgclient "github.com/kubevela/pkg/controller/client"
 	monitorContext "github.com/kubevela/pkg/monitor/context"
+	"github.com/kubevela/pkg/util/singleton"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 
 	"github.com/kubevela/workflow/api/v1alpha1"
@@ -764,6 +770,90 @@ value: parameter.msg
 		_, err := GenerateWorkflowInstance(ctx, k8sClient, wr)
 		Expect(err).ShouldNot(BeNil())
 	})
+
+	It("Test a crate step type runs at the top level, in a step group and in a forEach", func() {
+		defs := crateStepClient(crateStepDefinition("vela-system", "kit", "v1", "echo", `
+parameter: msg: string
+value: parameter.msg
+`))
+		live := singleton.KubeClient.Get()
+		singleton.KubeClient.Set(&pkgclient.DelegatingHandlerClient{
+			Client: live,
+			Getter: func(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if obj.GetObjectKind().GroupVersionKind().Kind == "WorkflowStepDefinition" {
+					return defs.Get(ctx, key, obj, opts...)
+				}
+				return live.Get(ctx, key, obj, opts...)
+			},
+			Lister: func(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+				if list.GetObjectKind().GroupVersionKind().Kind == "WorkflowStepDefinitionList" {
+					return defs.List(ctx, list, opts...)
+				}
+				return live.List(ctx, list, opts...)
+			},
+		})
+		DeferCleanup(func() { singleton.KubeClient.Set(live) })
+
+		echo := func(name, msg string) oamv1alpha1.WorkflowStepBase {
+			return oamv1alpha1.WorkflowStepBase{Name: name, Type: "kit/v1/echo",
+				Properties: &runtime.RawExtension{Raw: []byte(`{"msg":"` + msg + `"}`)}}
+		}
+		wr := &v1alpha1.WorkflowRun{
+			TypeMeta:   metav1.TypeMeta{Kind: "WorkflowRun", APIVersion: "core.oam.dev/v1alpha1"},
+			ObjectMeta: metav1.ObjectMeta{Name: "wr-crate-steps", Namespace: namespaceName, UID: "wr-crate-steps-uid"},
+			Spec: v1alpha1.WorkflowRunSpec{
+				WorkflowSpec: &oamv1alpha1.WorkflowSpec{Steps: []oamv1alpha1.WorkflowStep{
+					{WorkflowStepBase: echo("top", "top")},
+					{
+						WorkflowStepBase: oamv1alpha1.WorkflowStepBase{Name: "group", Type: "step-group"},
+						SubSteps:         []oamv1alpha1.WorkflowStepBase{echo("group-echo", "group")},
+					},
+					{
+						WorkflowStepBase: echo("loop", "loop"),
+						ForEach:          &oamv1alpha1.ForEach{Items: &apiextensionsv1.JSON{Raw: []byte(`["x","y"]`)}},
+					},
+				}},
+			},
+		}
+		instance, err := GenerateWorkflowInstance(ctx, k8sClient, wr)
+		Expect(err).Should(BeNil())
+		mCtx := monitorContext.NewTraceContext(types.SetNamespaceInCtx(ctx, namespaceName), "test-wr")
+		runners, err := GenerateRunners(mCtx, instance, types.StepGeneratorOptions{})
+		Expect(err).Should(BeNil())
+		state, err := executor.New(instance).ExecuteRunners(mCtx, runners)
+		Expect(err).Should(BeNil())
+		Expect(state).Should(BeEquivalentTo(v1alpha1.WorkflowStateSucceeded), "%+v", instance.Status.Steps)
+		Expect(subPhases(instance.Status.Steps[1])).Should(Equal(map[string]v1alpha1.WorkflowStepPhase{
+			"group-echo": v1alpha1.WorkflowStepPhaseSucceeded,
+		}))
+		Expect(subPhases(instance.Status.Steps[2])).Should(Equal(map[string]v1alpha1.WorkflowStepPhase{
+			"loop-0": v1alpha1.WorkflowStepPhaseSucceeded,
+			"loop-1": v1alpha1.WorkflowStepPhaseSucceeded,
+		}))
+	})
+
+	It("Test a missing crate step type in a step group is reported in its crate's terms", func() {
+		defs := crateStepClient(crateStepDefinition("vela-system", "kit", "v2", "echo", "value: 1"))
+		live := singleton.KubeClient.Get()
+		singleton.KubeClient.Set(defs)
+		DeferCleanup(func() { singleton.KubeClient.Set(live) })
+
+		wr := &v1alpha1.WorkflowRun{
+			TypeMeta:   metav1.TypeMeta{Kind: "WorkflowRun", APIVersion: "core.oam.dev/v1alpha1"},
+			ObjectMeta: metav1.ObjectMeta{Name: "wr-missing-crate-step", Namespace: namespaceName},
+			Spec: v1alpha1.WorkflowRunSpec{
+				WorkflowSpec: &oamv1alpha1.WorkflowSpec{Steps: []oamv1alpha1.WorkflowStep{{
+					WorkflowStepBase: oamv1alpha1.WorkflowStepBase{Name: "group", Type: "step-group"},
+					SubSteps:         []oamv1alpha1.WorkflowStepBase{{Name: "sub", Type: "kit/v1/echo"}},
+				}}},
+			},
+		}
+		instance, err := GenerateWorkflowInstance(ctx, k8sClient, wr)
+		Expect(err).Should(BeNil())
+		mCtx := monitorContext.NewTraceContext(types.SetNamespaceInCtx(ctx, namespaceName), "test-wr")
+		_, err = GenerateRunners(mCtx, instance, types.StepGeneratorOptions{})
+		Expect(err).Should(MatchError("no definition kit/v1/echo: crate kit has no line v1 installed (installed: v2)"))
+	})
 })
 
 type staticLoader map[string]string
@@ -782,4 +872,34 @@ func subPhases(step v1alpha1.WorkflowStepStatus) map[string]v1alpha1.WorkflowSte
 		out[sub.Name] = sub.Phase
 	}
 	return out
+}
+
+var crateStepKind = schema.GroupVersionKind{Group: "core.oam.dev", Version: "v1beta1", Kind: "WorkflowStepDefinition"}
+
+// crateStepDefinition is a WorkflowStepDefinition with a short name that crate
+// installs on line apiVersion, as KubeVela stores it.
+func crateStepDefinition(ns, crate, apiVersion, name, tmpl string) *unstructured.Unstructured {
+	u := &unstructured.Unstructured{}
+	u.SetGroupVersionKind(crateStepKind)
+	u.SetNamespace(ns)
+	u.SetName(crate + "-" + apiVersion + "-" + name)
+	u.SetLabels(map[string]string{
+		"definition.oam.dev/crate":             crate,
+		"definition.oam.dev/crate-api-version": apiVersion,
+		"definition.oam.dev/name":              name,
+	})
+	u.SetAnnotations(map[string]string{"definition.oam.dev/crate-full-name": crate + "-" + apiVersion + "-" + name})
+	_ = unstructured.SetNestedField(u.Object, crate, "spec", "crate")
+	_ = unstructured.SetNestedField(u.Object, apiVersion, "spec", "apiVersion")
+	_ = unstructured.SetNestedField(u.Object, tmpl, "spec", "schematic", "cue", "template")
+	return u
+}
+
+// crateStepClient serves WorkflowStepDefinitions with the crate fields the
+// envtest CRD of this repo does not yet carry.
+func crateStepClient(objs ...client.Object) client.Client {
+	s := runtime.NewScheme()
+	s.AddKnownTypeWithName(crateStepKind, &unstructured.Unstructured{})
+	s.AddKnownTypeWithName(crateStepKind.GroupVersion().WithKind(crateStepKind.Kind+"List"), &unstructured.UnstructuredList{})
+	return crfake.NewClientBuilder().WithScheme(s).WithObjects(objs...).Build()
 }

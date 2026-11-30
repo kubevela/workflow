@@ -23,10 +23,7 @@ import (
 
 	"github.com/kubevela/pkg/util/singleton"
 	"github.com/pkg/errors"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/types"
 
 	wfupgrade "github.com/kubevela/workflow/pkg/cue/upgrade"
 )
@@ -100,24 +97,13 @@ type def struct {
 	} `json:"spec,omitempty"`
 }
 
-func getDefinitionTemplate(ctx context.Context, definitionName string) (string, error) {
-	const (
-		definitionAPIVersion       = "core.oam.dev/v1beta1"
-		kindWorkflowStepDefinition = "WorkflowStepDefinition"
-	)
-	cli := singleton.KubeClient.Get()
-	definition := &unstructured.Unstructured{}
-	definition.SetAPIVersion(definitionAPIVersion)
-	definition.SetKind(kindWorkflowStepDefinition)
-	ns := getDefinitionNamespaceWithCtx(ctx)
-	if err := cli.Get(ctx, types.NamespacedName{Name: definitionName, Namespace: ns}, definition); err != nil {
-		if apierrors.IsNotFound(err) {
-			if err := cli.Get(ctx, types.NamespacedName{Name: definitionName, Namespace: systemDefinitionNamespace}, definition); err != nil {
-				return "", err
-			}
-		} else {
-			return "", err
-		}
+// getDefinitionTemplate reads the template of the step definition a step type
+// names, as a bare name or a crate reference, from the run's definition
+// namespace and then vela-system.
+func getDefinitionTemplate(ctx context.Context, stepType string) (string, error) {
+	definition, err := getStepDefinition(ctx, singleton.KubeClient.Get(), stepType, getDefinitionNamespaceWithCtx(ctx), systemDefinitionNamespace)
+	if err != nil {
+		return "", err
 	}
 	d := new(def)
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(definition.Object, d); err != nil {
