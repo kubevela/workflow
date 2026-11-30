@@ -148,12 +148,12 @@ func TestWorkflowContextInMemory(t *testing.T) {
 	EnableInMemoryContext = true
 	MemStore = newStoreForTest()
 
-	// With in-memory context enabled, the context must not be read from or created in the API server.
+	// With in-memory context enabled, the context must not be read from, created in or patched in the API server.
 	errUnexpected := errors.New("unexpected API server call")
 	singleton.KubeClient.Set(&test.MockClient{
 		MockGet:    test.NewMockGetFn(errUnexpected),
 		MockCreate: test.NewMockCreateFn(errUnexpected),
-		MockPatch:  test.NewMockPatchFn(nil),
+		MockPatch:  test.NewMockPatchFn(errUnexpected),
 	})
 
 	wfCtx, err := NewContext(ctx, "prod", "app", nil)
