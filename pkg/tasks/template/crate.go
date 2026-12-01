@@ -259,8 +259,9 @@ func crateNameRefusal(name string, refs []string) error {
 
 // crateReferencesNamed mirrors pkg/appfile.crateReferencesNamed in kubevela
 // for workflow steps: the crate-backed steps in namespaces whose short name is
-// the bare name stepType, as sorted Form 3 references. It is nil for a crate
-// reference or when the steps cannot be listed.
+// the bare name stepType, as sorted Form 3 references, leaving out any whose
+// labels do not make one. It is nil for a crate reference or when the steps
+// cannot be listed.
 func crateReferencesNamed(ctx context.Context, cli client.Reader, stepType string, namespaces []string) []string {
 	if stepType == "" || strings.Contains(stepType, "/") {
 		return nil
@@ -278,6 +279,9 @@ func crateReferencesNamed(ctx context.Context, cli client.Reader, stepType strin
 		for _, o := range list.Items {
 			l := o.GetLabels()
 			ref := l[labelCrateKey] + "/" + l[labelAPIVersionKey] + "/" + stepType
+			if _, _, _, ok := parseCrateReference(ref); !ok {
+				continue
+			}
 			if !seen[ref] {
 				seen[ref] = true
 				refs = append(refs, ref)
