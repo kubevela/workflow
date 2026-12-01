@@ -27,7 +27,9 @@ import (
 	"github.com/kubevela/pkg/util/singleton"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/yaml"
 )
 
@@ -150,3 +152,68 @@ spec:
         list2: [4, 5, 6]
         combined: list1 + list2`
 )
+
+// crateStepDefinition is a WorkflowStepDefinition that crate installs on line
+// apiVersion under name, as KubeVela stores it.
+func crateStepDefinition(ns, crate, apiVersion, name, tmpl string) *unstructured.Unstructured {
+	u := &unstructured.Unstructured{}
+	u.SetGroupVersionKind(stepDefinitionKind)
+	u.SetNamespace(ns)
+	u.SetName(crateDefinitionName(crate, apiVersion, name))
+	u.SetLabels(map[string]string{
+		labelCrateKey:      crate,
+		labelAPIVersionKey: apiVersion,
+		labelNameKey:       truncateWithHash(name, maxLabelValueLen),
+	})
+	u.SetAnnotations(map[string]string{annoFullNameKey: crateFullName(crate, apiVersion, name)})
+	_ = unstructured.SetNestedField(u.Object, crate, "spec", "crate")
+	_ = unstructured.SetNestedField(u.Object, apiVersion, "spec", "apiVersion")
+	_ = unstructured.SetNestedField(u.Object, tmpl, "spec", "schematic", "cue", "template")
+	return u
+}
+
+func stepDefinitionClient(objs ...client.Object) client.Client {
+	s := runtime.NewScheme()
+	s.AddKnownTypeWithName(stepDefinitionKind, &unstructured.Unstructured{})
+	s.AddKnownTypeWithName(stepDefinitionKind.GroupVersion().WithKind(stepDefinitionKind.Kind+"List"), &unstructured.UnstructuredList{})
+	return fake.NewClientBuilder().WithScheme(s).WithObjects(objs...).Build()
+}
+
+// A step typed crate/apiVersion/name runs the definition its crate installed.
+func TestLoadResolvesACrateStepType(t *testing.T) {
+	singleton.KubeClient.Set(stepDefinitionClient(
+		crateStepDefinition("vela-system", "kit", "v1", "note", "note: \"system v1\""),
+		crateStepDefinition("team-a", "kit", "v2", "note", "note: \"team v2\""),
+		crateStepDefinition("vela-system", "kit", "v2", "note", "note: \"system v2\""),
+	))
+	loader := NewWorkflowStepTemplateLoader()
+	ctx := context.WithValue(context.Background(), DefinitionNamespace, "team-a")
+
+	r := require.New(t)
+	tmpl, err := loader.LoadTemplate(ctx, "kit/v1/note")
+	r.NoError(err)
+	r.Equal("note: \"system v1\"", tmpl)
+
+	tmpl, err = loader.LoadTemplate(ctx, "kit/v2/note")
+	r.NoError(err)
+	r.Equal("note: \"team v2\"", tmpl, "the run's definition namespace comes before vela-system")
+}
+
+// A crate step type that is not installed is reported in its crate's terms.
+func TestLoadNamesWhatAMissingCrateStepLacks(t *testing.T) {
+	singleton.KubeClient.Set(stepDefinitionClient(
+		crateStepDefinition("vela-system", "kit", "v2", "note", "note: \"v2\""),
+	))
+	loader := NewWorkflowStepTemplateLoader()
+	ctx := context.WithValue(context.Background(), DefinitionNamespace, "team-a")
+
+	r := require.New(t)
+	_, err := loader.LoadTemplate(ctx, "kit/v1/note")
+	r.EqualError(err, "no definition kit/v1/note: crate kit has no line v1 installed (installed: v2)")
+
+	_, err = loader.LoadTemplate(ctx, "kit/v2/page")
+	r.EqualError(err, "no definition kit/v2/page: line v2 of crate kit has no workflow step page")
+
+	_, err = loader.LoadTemplate(ctx, "kit/note")
+	r.ErrorContains(err, "two-segment references are not supported")
+}
