@@ -82,7 +82,7 @@ func truncateWithHash(s string, limit int) string {
 // parseCrateReference mirrors the Form 3 case of pkg/appfile.parseTypeRef in kubevela.
 func parseCrateReference(s string) (crate, apiVersion, name string, ok bool) {
 	parts := strings.Split(s, "/")
-	if len(parts) != 3 || !apiVersionPattern.MatchString(parts[1]) {
+	if len(parts) != 3 || parts[0] == "" || parts[2] == "" || !apiVersionPattern.MatchString(parts[1]) {
 		return "", "", "", false
 	}
 	return parts[0], parts[1], parts[2], true
@@ -103,6 +103,10 @@ func validateTypeReference(s string) error {
 			return fmt.Errorf(
 				"invalid type reference %q: %q is not a valid API version; "+
 					"expected v<N>, v<N>alpha<N>, or v<N>beta<N> (e.g. v1, v1alpha1, v2beta2)", s, parts[1])
+		}
+		if parts[0] == "" || parts[2] == "" {
+			return fmt.Errorf("invalid type reference %q: the crate and name segments must not be empty; "+
+				"expected crate/v<N>/name (Form 3)", s)
 		}
 		return nil
 	default:
@@ -174,7 +178,10 @@ func checkCrateIdentity(stepType string, obj *unstructured.Unstructured) error {
 	}
 	prefix := gotCrate + "-" + gotAPIVersion + "-"
 	short := strings.TrimPrefix(full, prefix)
-	if short == full || short == "" {
+	if short == "" {
+		return inconsistent("annotation %s %q has no name after %q", annoFullNameKey, full, prefix)
+	}
+	if short == full {
 		return inconsistent("annotation %s %q does not start with %q, as spec.crate %q and spec.apiVersion %q require",
 			annoFullNameKey, full, prefix, gotCrate, gotAPIVersion)
 	}

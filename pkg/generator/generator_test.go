@@ -895,8 +895,7 @@ func crateStepDefinition(ns, crate, apiVersion, name, tmpl string) *unstructured
 	return u
 }
 
-// crateStepClient serves WorkflowStepDefinitions with the crate fields the
-// envtest CRD of this repo does not yet carry.
+// crateStepClient serves WorkflowStepDefinitions from memory, so the tests need no API server.
 func crateStepClient(objs ...client.Object) client.Client {
 	s := runtime.NewScheme()
 	s.AddKnownTypeWithName(crateStepKind, &unstructured.Unstructured{})

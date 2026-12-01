@@ -57,7 +57,8 @@ func TestParseCrateReference(t *testing.T) {
 		assert.Equal(t, want, ref{c, v, n}, in)
 	}
 	for _, in := range []string{"", "bucket", "my-component", "s3/bucket", "s3/v1-bucket", "a/b/c/d",
-		"s3/v1.2/bucket", "s3/latest/bucket", "s3/V1/bucket", "v1/s3/bucket", "s3//bucket", "s3/v1alpha/bucket"} {
+		"s3/v1.2/bucket", "s3/latest/bucket", "s3/V1/bucket", "v1/s3/bucket", "s3//bucket", "s3/v1alpha/bucket",
+		"/v1/bucket", "s3/v1/", "/v1/"} {
 		_, _, _, ok := parseCrateReference(in)
 		assert.False(t, ok, in)
 	}
@@ -73,6 +74,8 @@ func TestValidateTypeReference(t *testing.T) {
 		"a/b/c/d":        `invalid type reference "a/b/c/d": expected either 1 segment (name, Form 1) or 3 segments (crate/v<N>/name, Form 3)`,
 		"s3/v1.2/bucket": `invalid type reference "s3/v1.2/bucket": "v1.2" is not a valid API version; expected v<N>, v<N>alpha<N>, or v<N>beta<N>`,
 		"s3/latest/x":    "is not a valid API version",
+		"/v1/note":       `invalid type reference "/v1/note": the crate and name segments must not be empty; expected crate/v<N>/name (Form 3)`,
+		"kit/v1/":        "the crate and name segments must not be empty",
 	} {
 		err := validateTypeReference(in)
 		require.Error(t, err, in)
@@ -161,6 +164,12 @@ func TestGetStepDefinitionRefusesADefinitionWithAnotherIdentity(t *testing.T) {
 	noAnnotation.SetAnnotations(nil)
 	renamed := crateStepDefinition("vela-system", "kit", "v1", "note", "")
 	renamed.SetAnnotations(map[string]string{annoFullNameKey: "gcs-v1-note"})
+	bare := crateStepDefinition("vela-system", "kit", "v1", "note", "")
+	bare.SetAnnotations(map[string]string{annoFullNameKey: "kit-v1-"})
+	misnamed := crateStepDefinition("vela-system", "kit", "v1", "other", "")
+	misnamed.SetName("kit-v1-note")
+	mislabelled := crateStepDefinition("vela-system", "kit", "v1", "note", "")
+	mislabelled.SetLabels(map[string]string{labelCrateKey: "kit", labelAPIVersionKey: "v1", labelNameKey: "other"})
 	cases := map[string]struct {
 		installed client.Object
 		ref       string
@@ -185,6 +194,18 @@ func TestGetStepDefinitionRefusesADefinitionWithAnotherIdentity(t *testing.T) {
 		"a definition whose full name is of another crate": {
 			installed: renamed, ref: "kit/v1/note",
 			want: `type "kit/v1/note": definition "kit-v1-note" has an inconsistent crate identity: annotation definition.oam.dev/crate-full-name "gcs-v1-note" does not start with "kit-v1-", as spec.crate "kit" and spec.apiVersion "v1" require`,
+		},
+		"a definition whose full name is only the prefix": {
+			installed: bare, ref: "kit/v1/note",
+			want: `type "kit/v1/note": definition "kit-v1-note" has an inconsistent crate identity: annotation definition.oam.dev/crate-full-name "kit-v1-" has no name after "kit-v1-"`,
+		},
+		"a definition stored under another name": {
+			installed: misnamed, ref: "kit/v1/note",
+			want: `type "kit/v1/note": definition "kit-v1-note" has an inconsistent crate identity: metadata.name "kit-v1-note" must be "kit-v1-other", derived from spec.crate, spec.apiVersion and annotation definition.oam.dev/crate-full-name`,
+		},
+		"a definition with another name label": {
+			installed: mislabelled, ref: "kit/v1/note",
+			want: `type "kit/v1/note": definition "kit-v1-note" has an inconsistent crate identity: label definition.oam.dev/name is "other", must be "note"`,
 		},
 	}
 	for name, tc := range cases {
