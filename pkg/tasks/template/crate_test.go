@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -83,10 +84,11 @@ func TestValidateTypeReference(t *testing.T) {
 	}
 }
 
-// faultyReader counts the Gets it serves and can fail them or every List.
+// faultyReader counts the Gets and Lists it serves and can fail them.
 type faultyReader struct {
 	client.Reader
 	gets    int
+	lists   int
 	getErr  error
 	listErr error
 }
@@ -100,6 +102,7 @@ func (f *faultyReader) Get(ctx context.Context, key client.ObjectKey, obj client
 }
 
 func (f *faultyReader) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	f.lists++
 	if f.listErr != nil {
 		return f.listErr
 	}
@@ -116,6 +119,50 @@ func TestGetStepDefinitionRefusesAnInvalidReferenceWithoutReading(t *testing.T) 
 
 func TestGetStepDefinitionKeepsABareNotFound(t *testing.T) {
 	_, err := getStepDefinition(context.Background(), stepDefinitionClient(), "missing", "team-a", "vela-system")
+	assert.True(t, apierrors.IsNotFound(err))
+}
+
+// A bare name that names no step but is the short name of crate-backed steps
+// is refused with those steps as Form 3 references, as KubeVela refuses it.
+func TestGetStepDefinitionSuggestsCrateStepsForABareName(t *testing.T) {
+	long := "notify-" + strings.Repeat("x", 250)
+	cli := stepDefinitionClient(
+		crateStepDefinition("vela-system", "kit", "v2", "note", ""),
+		crateStepDefinition("team-a", "kit", "v1", "note", ""),
+		crateStepDefinition("vela-system", "kit", "v1", "note", ""),
+		crateStepDefinition("team-a", "aws", "v1alpha1", "note", ""),
+		crateStepDefinition("team-b", "gcs", "v1", "note", ""),
+		crateStepDefinition("vela-system", "kit", "v1", long, ""),
+	)
+	_, err := getStepDefinition(context.Background(), cli, "note", "team-a", "vela-system")
+	assert.EqualError(t, err,
+		`no definition named "note"; crate-backed definitions of that name: aws/v1alpha1/note, kit/v1/note, kit/v2/note; use {crate}/{apiVersion}/{name} (Form 3)`,
+		"only the namespaces searched are listed, each reference once")
+	_, err = getStepDefinition(context.Background(), cli, long, "team-a", "vela-system")
+	assert.EqualError(t, err,
+		`no definition named "`+long+`"; crate-backed definitions of that name: kit/v1/`+long+`; use {crate}/{apiVersion}/{name} (Form 3)`,
+		"a name longer than a label value is found by its truncated label")
+}
+
+func TestGetStepDefinitionListsNothingForAFoundBareName(t *testing.T) {
+	plain := crateStepDefinition("vela-system", "kit", "v1", "note", "")
+	plain.SetName("note")
+	plain.SetLabels(nil)
+	plain.SetAnnotations(nil)
+	unstructured.RemoveNestedField(plain.Object, "spec", "crate")
+	cli := &faultyReader{Reader: stepDefinitionClient(plain, crateStepDefinition("team-a", "kit", "v1", "note", ""))}
+	obj, err := getStepDefinition(context.Background(), cli, "note", "team-a", "vela-system")
+	require.NoError(t, err)
+	assert.Equal(t, "note", obj.GetName())
+	assert.Zero(t, cli.lists)
+}
+
+func TestGetStepDefinitionKeepsTheBareNotFoundWhenStepsCannotBeListed(t *testing.T) {
+	cli := &faultyReader{
+		Reader:  stepDefinitionClient(crateStepDefinition("vela-system", "kit", "v1", "note", "")),
+		listErr: errors.New("apiserver unavailable"),
+	}
+	_, err := getStepDefinition(context.Background(), cli, "note", "team-a", "vela-system")
 	assert.True(t, apierrors.IsNotFound(err))
 }
 

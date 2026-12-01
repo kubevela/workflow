@@ -26,6 +26,7 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/test"
 	"github.com/kubevela/pkg/util/singleton"
 	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -216,4 +217,22 @@ func TestLoadNamesWhatAMissingCrateStepLacks(t *testing.T) {
 
 	_, err = loader.LoadTemplate(ctx, "kit/note")
 	r.ErrorContains(err, "two-segment references are not supported")
+}
+
+// A built-in step type is served before any definition is read, so a
+// crate-backed step of the same short name changes nothing.
+func TestLoadServesABuiltinBeforeCrateSteps(t *testing.T) {
+	singleton.KubeClient.Set(stepDefinitionClient(
+		crateStepDefinition("vela-system", "kit", "v1", "suspend", "note: \"kit\""),
+	))
+	loader := NewWorkflowStepTemplateLoader()
+	ctx := context.WithValue(context.Background(), DefinitionNamespace, "team-a")
+
+	r := require.New(t)
+	tmpl, err := loader.LoadTemplate(ctx, "suspend")
+	r.NoError(err)
+	r.NotContains(tmpl, "kit")
+
+	_, err = loader.LoadTemplate(ctx, "note")
+	r.True(apierrors.IsNotFound(err), "a bare name with no crate step of that name keeps the plain not-found")
 }
