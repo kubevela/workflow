@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -83,10 +84,11 @@ func TestValidateTypeReference(t *testing.T) {
 	}
 }
 
-// faultyReader counts the Gets it serves and can fail them or every List.
+// faultyReader counts the Gets and Lists it serves and can fail them.
 type faultyReader struct {
-	client.Reader
+	client.Client
 	gets    int
+	lists   int
 	getErr  error
 	listErr error
 }
@@ -96,18 +98,19 @@ func (f *faultyReader) Get(ctx context.Context, key client.ObjectKey, obj client
 	if f.getErr != nil {
 		return f.getErr
 	}
-	return f.Reader.Get(ctx, key, obj, opts...)
+	return f.Client.Get(ctx, key, obj, opts...)
 }
 
 func (f *faultyReader) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	f.lists++
 	if f.listErr != nil {
 		return f.listErr
 	}
-	return f.Reader.List(ctx, list, opts...)
+	return f.Client.List(ctx, list, opts...)
 }
 
 func TestGetStepDefinitionRefusesAnInvalidReferenceWithoutReading(t *testing.T) {
-	cli := &faultyReader{Reader: stepDefinitionClient()}
+	cli := &faultyReader{Client: stepDefinitionClient()}
 	_, err := getStepDefinition(context.Background(), cli, "kit/latest/note", "team-a", "vela-system")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `"latest" is not a valid API version`)
@@ -119,21 +122,87 @@ func TestGetStepDefinitionKeepsABareNotFound(t *testing.T) {
 	assert.True(t, apierrors.IsNotFound(err))
 }
 
+// A bare name that names no step but is the short name of crate-backed steps
+// is refused with those steps as Form 3 references, as KubeVela refuses it.
+func TestGetStepDefinitionSuggestsCrateStepsForABareName(t *testing.T) {
+	long := "notify-" + strings.Repeat("x", 250)
+	cli := stepDefinitionClient(
+		crateStepDefinition("vela-system", "kit", "v2", "note", ""),
+		crateStepDefinition("team-a", "kit", "v1", "note", ""),
+		crateStepDefinition("vela-system", "kit", "v1", "note", ""),
+		crateStepDefinition("team-a", "aws", "v1alpha1", "note", ""),
+		crateStepDefinition("team-b", "gcs", "v1", "note", ""),
+		crateStepDefinition("vela-system", "kit", "v1", long, ""),
+	)
+	_, err := getStepDefinition(context.Background(), cli, "note", "team-a", "vela-system")
+	assert.EqualError(t, err,
+		`no definition named "note"; crate-backed definitions of that name: aws/v1alpha1/note, kit/v1/note, kit/v2/note; use {crate}/{apiVersion}/{name} (Form 3)`,
+		"only the namespaces searched are listed, each reference once")
+	_, err = getStepDefinition(context.Background(), cli, long, "team-a", "vela-system")
+	assert.EqualError(t, err,
+		`no definition named "`+long+`"; crate-backed definitions of that name: kit/v1/`+long+`; use {crate}/{apiVersion}/{name} (Form 3)`,
+		"a name longer than a label value is found by its truncated label")
+}
+
+// A crate-labelled step whose labels do not make a Form 3 reference is never
+// suggested, since the reference could not be used.
+func TestGetStepDefinitionSuggestsOnlyValidCrateReferences(t *testing.T) {
+	noLine := crateStepDefinition("vela-system", "kit", "v1", "note", "")
+	noLine.SetName("kit-noline-note")
+	labels := noLine.GetLabels()
+	labels[labelAPIVersionKey] = ""
+	noLine.SetLabels(labels)
+	badLine := crateStepDefinition("vela-system", "kit", "latest", "note", "")
+	noCrate := crateStepDefinition("team-a", "", "v1", "note", "")
+	noCrate.SetName("nocrate-v1-note")
+
+	_, err := getStepDefinition(context.Background(), stepDefinitionClient(noLine, badLine, noCrate), "note", "team-a", "vela-system")
+	assert.True(t, apierrors.IsNotFound(err), "got %v", err)
+
+	_, err = getStepDefinition(context.Background(),
+		stepDefinitionClient(noLine, badLine, noCrate, crateStepDefinition("vela-system", "kit", "v2", "note", "")),
+		"note", "team-a", "vela-system")
+	assert.EqualError(t, err,
+		`no definition named "note"; crate-backed definitions of that name: kit/v2/note; use {crate}/{apiVersion}/{name} (Form 3)`)
+}
+
+func TestGetStepDefinitionListsNothingForAFoundBareName(t *testing.T) {
+	plain := crateStepDefinition("vela-system", "kit", "v1", "note", "")
+	plain.SetName("note")
+	plain.SetLabels(nil)
+	plain.SetAnnotations(nil)
+	unstructured.RemoveNestedField(plain.Object, "spec", "crate")
+	cli := &faultyReader{Client: stepDefinitionClient(plain, crateStepDefinition("team-a", "kit", "v1", "note", ""))}
+	obj, err := getStepDefinition(context.Background(), cli, "note", "team-a", "vela-system")
+	require.NoError(t, err)
+	assert.Equal(t, "note", obj.GetName())
+	assert.Zero(t, cli.lists)
+}
+
+func TestGetStepDefinitionKeepsTheBareNotFoundWhenStepsCannotBeListed(t *testing.T) {
+	cli := &faultyReader{
+		Client:  stepDefinitionClient(crateStepDefinition("vela-system", "kit", "v1", "note", "")),
+		listErr: errors.New("apiserver unavailable"),
+	}
+	_, err := getStepDefinition(context.Background(), cli, "note", "team-a", "vela-system")
+	assert.True(t, apierrors.IsNotFound(err))
+}
+
 func TestGetStepDefinitionKeepsTheNotFoundWhenTheCrateCannotBeListed(t *testing.T) {
-	cli := &faultyReader{Reader: stepDefinitionClient(), listErr: errors.New("apiserver unavailable")}
+	cli := &faultyReader{Client: stepDefinitionClient(), listErr: errors.New("apiserver unavailable")}
 	_, err := getStepDefinition(context.Background(), cli, "kit/v1/note", "team-a", "vela-system")
 	assert.True(t, apierrors.IsNotFound(err))
 }
 
 func TestGetStepDefinitionStopsOnAFailedRead(t *testing.T) {
-	cli := &faultyReader{Reader: stepDefinitionClient(), getErr: apierrors.NewServiceUnavailable("apiserver unavailable")}
+	cli := &faultyReader{Client: stepDefinitionClient(), getErr: apierrors.NewServiceUnavailable("apiserver unavailable")}
 	_, err := getStepDefinition(context.Background(), cli, "kit/v1/note", "team-a", "vela-system")
 	assert.True(t, apierrors.IsServiceUnavailable(err))
 	assert.Equal(t, 1, cli.gets)
 }
 
 func TestGetStepDefinitionReadsEachNamespaceOnce(t *testing.T) {
-	cli := &faultyReader{Reader: stepDefinitionClient()}
+	cli := &faultyReader{Client: stepDefinitionClient()}
 	_, err := getStepDefinition(context.Background(), cli, "missing", "vela-system", "vela-system")
 	require.Error(t, err)
 	assert.Equal(t, 1, cli.gets)
