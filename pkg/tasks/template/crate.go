@@ -152,6 +152,9 @@ func getStepDefinition(ctx context.Context, cli client.Reader, stepType string, 
 	if missing := missingCrateStep(ctx, cli, stepType, searched); missing != nil {
 		return nil, missing
 	}
+	if refs := crateReferencesNamed(ctx, cli, stepType, searched); len(refs) > 0 {
+		return nil, crateNameRefusal(stepType, refs)
+	}
 	return nil, notFound
 }
 
@@ -243,4 +246,48 @@ func missingCrateStep(ctx context.Context, cli client.Reader, stepType string, n
 		return fmt.Errorf("no definition %s: line %s of crate %s has no workflow step %s",
 			stepType, apiVersion, crate, name)
 	}
+}
+
+// crateNameRefusal mirrors pkg/appfile.CrateNameRefusal in kubevela: the
+// refusal of a bare name that names no definition but is the short name of
+// the crate-backed definitions refs lists, as Form 3 references.
+func crateNameRefusal(name string, refs []string) error {
+	return fmt.Errorf(
+		"no definition named %q; crate-backed definitions of that name: %s; use {crate}/{apiVersion}/{name} (Form 3)",
+		name, strings.Join(refs, ", "))
+}
+
+// crateReferencesNamed mirrors pkg/appfile.crateReferencesNamed in kubevela
+// for workflow steps: the crate-backed steps in namespaces whose short name is
+// the bare name stepType, as sorted Form 3 references, leaving out any whose
+// labels do not make one. It is nil for a crate reference or when the steps
+// cannot be listed.
+func crateReferencesNamed(ctx context.Context, cli client.Reader, stepType string, namespaces []string) []string {
+	if stepType == "" || strings.Contains(stepType, "/") {
+		return nil
+	}
+	seen := map[string]bool{}
+	var refs []string
+	for _, ns := range namespaces {
+		list := &unstructured.UnstructuredList{}
+		list.SetGroupVersionKind(stepDefinitionKind.GroupVersion().WithKind(stepDefinitionKind.Kind + "List"))
+		if err := cli.List(ctx, list, client.InNamespace(ns),
+			client.MatchingLabels{labelNameKey: truncateWithHash(stepType, maxLabelValueLen)},
+			client.HasLabels{labelCrateKey}); err != nil {
+			return nil
+		}
+		for _, o := range list.Items {
+			l := o.GetLabels()
+			ref := l[labelCrateKey] + "/" + l[labelAPIVersionKey] + "/" + stepType
+			if _, _, _, ok := parseCrateReference(ref); !ok {
+				continue
+			}
+			if !seen[ref] {
+				seen[ref] = true
+				refs = append(refs, ref)
+			}
+		}
+	}
+	sort.Strings(refs)
+	return refs
 }
