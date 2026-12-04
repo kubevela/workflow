@@ -19,6 +19,7 @@ package context
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 
 	"cuelang.org/go/cue/cuecontext"
@@ -36,6 +37,50 @@ func newStoreForTest() *inMemoryContextStorage {
 
 func newConfigMap(name, ns string) *corev1.ConfigMap {
 	return &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}}
+}
+
+func TestInMemoryContextStorageKeepsCopies(t *testing.T) {
+	r := require.New(t)
+	store := newStoreForTest()
+
+	created := newConfigMap("workflow-app-context", "prod")
+	store.CreateInMemoryContext(created)
+	created.Data[ConfigMapKeyVars] = "changed after create"
+	r.Empty(store.GetInMemoryContext("workflow-app-context", "prod").Data)
+
+	updated := newConfigMap("workflow-app-context", "prod")
+	updated.Data = map[string]string{ConfigMapKeyVars: "vars"}
+	store.UpdateInMemoryContext(updated)
+	updated.Data[ConfigMapKeyVars] = "changed after update"
+	r.Equal("vars", store.GetInMemoryContext("workflow-app-context", "prod").Data[ConfigMapKeyVars])
+
+	got := store.GetInMemoryContext("workflow-app-context", "prod")
+	got.Data[ConfigMapKeyVars] = "changed after get"
+	r.Equal("vars", store.GetInMemoryContext("workflow-app-context", "prod").Data[ConfigMapKeyVars])
+
+	fresh := newConfigMap("workflow-other-context", "prod")
+	store.GetOrCreateInMemoryContext(fresh)
+	fresh.Data[ConfigMapKeyVars] = "changed after get or create"
+	r.Empty(store.GetInMemoryContext("workflow-other-context", "prod").Data)
+}
+
+func TestInMemoryContextStorageConcurrentGetOrCreate(t *testing.T) {
+	store := newStoreForTest()
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cm := newConfigMap("workflow-app-context", "prod")
+			store.GetOrCreateInMemoryContext(cm)
+			cm.Data[ConfigMapKeyVars] = "vars"
+			store.UpdateInMemoryContext(cm)
+			cm.Data[ConfigMapKeyVars] = "changed after update"
+			store.GetInMemoryContext("workflow-app-context", "prod")
+		}()
+	}
+	wg.Wait()
+	require.Equal(t, "vars", store.GetInMemoryContext("workflow-app-context", "prod").Data[ConfigMapKeyVars])
 }
 
 func TestDeleteInMemoryContext(t *testing.T) {

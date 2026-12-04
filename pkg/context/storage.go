@@ -27,7 +27,11 @@ var (
 	EnableInMemoryContext = false
 )
 
+// inMemoryContextStorage holds live workflow contexts. It keeps its own copies,
+// so callers can keep changing the ConfigMaps they pass in or get back without
+// racing with other readers.
 type inMemoryContextStorage struct {
+	// mu guards contexts, and makes GetOrCreateInMemoryContext atomic.
 	mu       sync.Mutex
 	contexts map[string]*v1.ConfigMap
 }
@@ -49,28 +53,33 @@ func (o *inMemoryContextStorage) getKey(cm *v1.ConfigMap) string {
 }
 
 func (o *inMemoryContextStorage) GetOrCreateInMemoryContext(cm *v1.ConfigMap) {
-	if obj := o.GetInMemoryContext(cm.Name, cm.Namespace); obj != nil {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if obj := o.contexts[o.getKey(cm)]; obj != nil {
 		obj.DeepCopyInto(cm)
-	} else {
-		o.CreateInMemoryContext(cm)
+		return
 	}
+	cm.Data = map[string]string{}
+	o.contexts[o.getKey(cm)] = cm.DeepCopy()
 }
 
 func (o *inMemoryContextStorage) GetInMemoryContext(name, ns string) *v1.ConfigMap {
-	return o.contexts[contextKey(name, ns)]
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.contexts[contextKey(name, ns)].DeepCopy()
 }
 
 func (o *inMemoryContextStorage) CreateInMemoryContext(cm *v1.ConfigMap) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	cm.Data = map[string]string{}
-	o.contexts[o.getKey(cm)] = cm
+	o.contexts[o.getKey(cm)] = cm.DeepCopy()
 }
 
 func (o *inMemoryContextStorage) UpdateInMemoryContext(cm *v1.ConfigMap) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.contexts[o.getKey(cm)] = cm
+	o.contexts[o.getKey(cm)] = cm.DeepCopy()
 }
 
 // DeleteInMemoryContext drops the stored context of an application. The key
