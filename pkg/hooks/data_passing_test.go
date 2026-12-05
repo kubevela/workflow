@@ -32,6 +32,7 @@ import (
 
 	"github.com/kubevela/workflow/api/v1alpha1"
 	wfContext "github.com/kubevela/workflow/pkg/context"
+	"github.com/kubevela/workflow/pkg/providers"
 
 	oamv1alpha1 "github.com/kubevela/pkg/apis/oam/v1alpha1"
 )
@@ -206,4 +207,88 @@ func mockContext(t *testing.T) wfContext.Context {
 	wfCtx, err := wfContext.NewContext(context.Background(), "default", "v1", nil)
 	require.NoError(t, err)
 	return wfCtx
+}
+
+// A template with a definition holding a hidden field, once a provider has
+// filled its $returns, does not survive being exported and compiled again.
+const definitionAfterAProvider = `
+import "vela/time"
+
+#A: {
+	r:    int
+	_why: "!"
+	out: [if r > 1 {"big\(_why)"}, "small"][0]
+}
+id: "x"
+t: time.#DateToTimestamp & {$params: date: "2026-12-03T10:00:00Z"}
+`
+
+func TestOutputBesideADefinitionWithAHiddenField(t *testing.T) {
+	r := require.New(t)
+	providers.EnableExternalPackageForDefaultCompiler = false
+	taskValue, err := providers.DefaultCompiler.Get().CompileString(context.Background(), definitionAfterAProvider)
+	r.NoError(err)
+	wfCtx := mockContext(t)
+	err = Output(wfCtx, taskValue, oamv1alpha1.WorkflowStep{
+		WorkflowStepBase: oamv1alpha1.WorkflowStepBase{
+			Name:    "record",
+			Outputs: oamv1alpha1.StepOutputs{{Name: "dep", ValueFrom: "id"}},
+		},
+	}, v1alpha1.StepStatus{Name: "record", Phase: v1alpha1.WorkflowStepPhaseSucceeded}, map[string]v1alpha1.StepStatus{})
+	r.NoError(err)
+	dep, err := wfCtx.GetVar("dep")
+	r.NoError(err)
+	s, err := dep.String()
+	r.NoError(err)
+	r.Equal("x", s)
+}
+
+func TestOutputReportsTheFirstLookupError(t *testing.T) {
+	r := require.New(t)
+	err := Output(mockContext(t), cuecontext.New().CompileString(`id: "x"`), oamv1alpha1.WorkflowStep{
+		WorkflowStepBase: oamv1alpha1.WorkflowStepBase{
+			Name:    "record",
+			Outputs: oamv1alpha1.StepOutputs{{Name: "dep", ValueFrom: "missing"}},
+		},
+	}, v1alpha1.StepStatus{Name: "record", Phase: v1alpha1.WorkflowStepPhaseSucceeded}, map[string]v1alpha1.StepStatus{})
+	r.Error(err)
+	r.Contains(err.Error(), "var(path=missing) not exist")
+	r.NotContains(err.Error(), "$returns")
+}
+
+func TestOutputReportsTheErrorOfAPathThatHoldsOne(t *testing.T) {
+	r := require.New(t)
+	err := Output(mockContext(t), cuecontext.New().CompileString(`a: {}, id: a.b`), oamv1alpha1.WorkflowStep{
+		WorkflowStepBase: oamv1alpha1.WorkflowStepBase{
+			Name:    "record",
+			Outputs: oamv1alpha1.StepOutputs{{Name: "dep", ValueFrom: "id"}},
+		},
+	}, v1alpha1.StepStatus{Name: "record", Phase: v1alpha1.WorkflowStepPhaseSucceeded}, map[string]v1alpha1.StepStatus{})
+	r.Error(err)
+	r.Contains(err.Error(), "undefined field: b")
+	r.NotContains(err.Error(), "$returns")
+}
+
+func TestOutputFallsBackToAProvidersReturns(t *testing.T) {
+	for valueFrom, src := range map[string]string{
+		"output.score":      `output: $returns: score: 99`,
+		"step.output.score": `step: output: $returns: score: 99`,
+	} {
+		t.Run(valueFrom, func(t *testing.T) {
+			r := require.New(t)
+			wfCtx := mockContext(t)
+			err := Output(wfCtx, cuecontext.New().CompileString(src), oamv1alpha1.WorkflowStep{
+				WorkflowStepBase: oamv1alpha1.WorkflowStepBase{
+					Name:    "record",
+					Outputs: oamv1alpha1.StepOutputs{{Name: "score", ValueFrom: valueFrom}},
+				},
+			}, v1alpha1.StepStatus{Name: "record", Phase: v1alpha1.WorkflowStepPhaseSucceeded}, map[string]v1alpha1.StepStatus{})
+			r.NoError(err)
+			score, err := wfCtx.GetVar("score")
+			r.NoError(err)
+			n, err := score.Int64()
+			r.NoError(err)
+			r.Equal(int64(99), n)
+		})
+	}
 }

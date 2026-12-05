@@ -37,6 +37,19 @@ func TestLookupValueByScriptInAnErrorValue(t *testing.T) {
 	}
 }
 
+func TestLookupValueByScriptReadsAPathInPlace(t *testing.T) {
+	r := require.New(t)
+	val := cuecontext.New().CompileString(`step: id: "x"`)
+	v, err := LookupValueByScript(val, "step.id")
+	r.NoError(err)
+	s, err := v.String()
+	r.NoError(err)
+	r.Equal("x", s)
+
+	_, err = LookupValueByScript(val, "step.missing")
+	r.ErrorContains(err, "var(path=step.missing) not exist")
+}
+
 func TestValueFill(t *testing.T) {
 	r := require.New(t)
 	src := `
