@@ -37,6 +37,29 @@ func TestLookupValueByScriptInAnErrorValue(t *testing.T) {
 	}
 }
 
+func TestLookupValueByScriptReadsAPathInPlace(t *testing.T) {
+	r := require.New(t)
+	val := cuecontext.New().CompileString(`step: id: "x"`)
+	v, err := LookupValueByScript(val, "step.id")
+	r.NoError(err)
+	s, err := v.String()
+	r.NoError(err)
+	r.Equal("x", s)
+
+	_, err = LookupValueByScript(val, "step.missing")
+	r.ErrorContains(err, "var(path=step.missing) not exist")
+}
+
+func TestLookupValueByScriptResolvesDefaults(t *testing.T) {
+	r := require.New(t)
+	val := cuecontext.New().CompileString(`replicas: *1 | int, name: *"x" | string`)
+	for path, other := range map[string]string{"replicas": "3", "name": `"y"`} {
+		v, err := LookupValueByScript(val, path)
+		r.NoError(err)
+		r.Error(v.Unify(val.Context().CompileString(other)).Err(), "%s is its default, as written", path)
+	}
+}
+
 func TestValueFill(t *testing.T) {
 	r := require.New(t)
 	src := `
