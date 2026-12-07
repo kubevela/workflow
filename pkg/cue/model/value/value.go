@@ -176,15 +176,22 @@ func LookupValueByScript(val cue.Value, script string) (cue.Value, error) {
 		return cue.Value{}, err
 	}
 
-	// A path is looked up in place. Exporting val and compiling it again, as a
-	// script needs, loses the hidden fields of a definition once a provider has
-	// filled the value, leaving references to them dangling.
+	// A path is looked up in place, and only the value found is exported and
+	// compiled again, which resolves its defaults as a script's result is.
+	// Exporting the whole of val, as a script needs, loses the hidden fields of
+	// a definition once a provider has filled the value, leaving references to
+	// them dangling.
 	if !isScriptPath {
 		v := val.LookupPath(cue.ParsePath(script))
 		if !v.Exists() {
 			return cue.Value{}, workflowerrors.LookUpNotFoundErr(script)
 		}
-		return v, nil
+		raw, err := util.ToString(v)
+		if err != nil {
+			return cue.Value{}, err
+		}
+		out := val.Context().CompileString(raw)
+		return out, out.Err()
 	}
 
 	raw, err := util.ToString(val)

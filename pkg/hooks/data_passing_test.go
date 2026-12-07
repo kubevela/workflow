@@ -223,13 +223,23 @@ id: "x"
 t: time.#DateToTimestamp & {$params: date: "2026-12-03T10:00:00Z"}
 `
 
+// compileOffline compiles src as a step template, with the provider packages
+// built in and no external ones read from a cluster.
+func compileOffline(t *testing.T, src string) cue.Value {
+	t.Helper()
+	enabled := providers.EnableExternalPackageForDefaultCompiler
+	providers.EnableExternalPackageForDefaultCompiler = false
+	t.Cleanup(func() { providers.EnableExternalPackageForDefaultCompiler = enabled })
+	v, err := providers.DefaultCompiler.Get().CompileString(context.Background(), src)
+	require.NoError(t, err)
+	return v
+}
+
 func TestOutputBesideADefinitionWithAHiddenField(t *testing.T) {
 	r := require.New(t)
-	providers.EnableExternalPackageForDefaultCompiler = false
-	taskValue, err := providers.DefaultCompiler.Get().CompileString(context.Background(), definitionAfterAProvider)
-	r.NoError(err)
+	taskValue := compileOffline(t, definitionAfterAProvider)
 	wfCtx := mockContext(t)
-	err = Output(wfCtx, taskValue, oamv1alpha1.WorkflowStep{
+	err := Output(wfCtx, taskValue, oamv1alpha1.WorkflowStep{
 		WorkflowStepBase: oamv1alpha1.WorkflowStepBase{
 			Name:    "record",
 			Outputs: oamv1alpha1.StepOutputs{{Name: "dep", ValueFrom: "id"}},
@@ -291,4 +301,18 @@ func TestOutputFallsBackToAProvidersReturns(t *testing.T) {
 			r.Equal(int64(99), n)
 		})
 	}
+}
+
+// A script, unlike a path, is evaluated against the whole task value exported
+// and compiled again, which still loses a definition's hidden fields once a
+// provider has filled the value.
+func TestOutputScriptBesideADefinitionWithAHiddenFieldStillFails(t *testing.T) {
+	r := require.New(t)
+	err := Output(mockContext(t), compileOffline(t, definitionAfterAProvider), oamv1alpha1.WorkflowStep{
+		WorkflowStepBase: oamv1alpha1.WorkflowStepBase{
+			Name:    "record",
+			Outputs: oamv1alpha1.StepOutputs{{Name: "dep", ValueFrom: `id + "!"`}},
+		},
+	}, v1alpha1.StepStatus{Name: "record", Phase: v1alpha1.WorkflowStepPhaseSucceeded}, map[string]v1alpha1.StepStatus{})
+	r.ErrorContains(err, "_why")
 }
