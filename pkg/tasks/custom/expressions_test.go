@@ -32,6 +32,7 @@ import (
 	wfContext "github.com/kubevela/workflow/pkg/context"
 	"github.com/kubevela/workflow/pkg/cue/process"
 	"github.com/kubevela/workflow/pkg/expressions"
+	"github.com/kubevela/workflow/pkg/hooks"
 	"github.com/kubevela/workflow/pkg/providers"
 	"github.com/kubevela/workflow/pkg/types"
 )
@@ -256,4 +257,28 @@ func TestAConvertorEditingTheStepInPlaceLeavesItAsWritten(t *testing.T) {
 	require.Equal(t, v1alpha1.WorkflowStepPhaseSucceeded, status.Phase, status.Message)
 	require.Equal(t, "app carries $(component.db.output)", result)
 	require.JSONEq(t, `{"msg":"$(context.name)"}`, string(step.Properties.Raw), "the step given is not changed")
+}
+
+func TestStepFailsWhenItsOutputsCannotBeExported(t *testing.T) {
+	step := oamv1alpha1.WorkflowStep{WorkflowStepBase: oamv1alpha1.WorkflowStepBase{
+		Name: "notify", Type: "echo",
+		Properties: &runtime.RawExtension{Raw: []byte(`{"msg":"hi"}`)},
+		Outputs:    oamv1alpha1.StepOutputs{{Name: "out", ValueFrom: "missing.path"}}}}
+	wfCtx := newWorkflowContextForTest(t)
+	pCtx := process.NewContext(process.ContextData{Name: "app", Namespace: "default"})
+	loader := NewTaskLoader(echoTemplate, 0, pCtx, providers.DefaultCompiler.Get())
+	gen, err := loader.GetTaskGenerator(context.Background(), step.Type)
+	require.NoError(t, err)
+	runner, err := gen(step, &types.TaskGeneratorOptions{})
+	require.NoError(t, err)
+
+	status, operation, err := runner.Run(wfCtx, &types.TaskRunOptions{
+		PostStopHooks: []types.TaskPostStopHook{hooks.Output},
+	})
+	require.NoError(t, err)
+	require.Equal(t, v1alpha1.WorkflowStepPhaseFailed, status.Phase)
+	require.Equal(t, types.StatusReasonOutput, status.Reason)
+	require.Contains(t, status.Message, "step notify")
+	require.Contains(t, status.Message, "missing.path")
+	require.True(t, operation.Terminated)
 }

@@ -209,7 +209,12 @@ func (t *TaskLoader) makeTaskGenerator(templ string) (types.TaskGenerator, error
 				}
 				for _, hook := range options.PostStopHooks {
 					if err := hook(wfCtx, taskv, step, exec.status(), options.StepStatus); err != nil {
-						exec.wfStatus.Message = err.Error()
+						if exec.wfStatus.Phase == v1alpha1.WorkflowStepPhaseSucceeded {
+							exec.wfStatus.Phase = v1alpha1.WorkflowStepPhaseFailed
+							exec.wfStatus.Reason = types.StatusReasonOutput
+							exec.terminated = true
+						}
+						exec.wfStatus.Message = fmt.Sprintf("step %s: %s", step.Name, strings.TrimSpace(err.Error()))
 						stepStatus = exec.status()
 						operations = exec.operation()
 						return

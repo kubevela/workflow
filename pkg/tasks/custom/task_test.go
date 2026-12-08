@@ -295,7 +295,9 @@ func TestErrCases(t *testing.T) {
 		case "output-var-conflict":
 			r.Contains(status.Message, "conflict")
 			r.Equal(operation.Waiting, false)
-			r.Equal(status.Phase, v1alpha1.WorkflowStepPhaseSucceeded)
+			r.Equal(status.Phase, v1alpha1.WorkflowStepPhaseFailed)
+			r.Equal(status.Reason, types.StatusReasonOutput)
+			r.Contains(status.Message, "step output-var-conflict")
 		case "failed-after-retries":
 			wfContext.CleanupMemoryStore("app-v1", "default")
 			newCtx := newWorkflowContextForTest(t)
