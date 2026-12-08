@@ -120,10 +120,14 @@ func TestHandleFailCompare(t *testing.T) {
 	r.Contains(res.Message, "This is first failed checking.")
 	r.NotZero(getMetricsStatusTime(wfCtx, "step", "fail"))
 
+	firstFail := time.Now().Add(-10 * time.Second).Unix()
+	setMetricsStatusTime(wfCtx, "step", "fail", firstFail)
+
 	res, err = handleFailCompare(wfCtx, "step", "1", vars)
 	r.NoError(err)
 	r.False(res.Failed)
 	r.Contains(res.Message, "The failure has persisted for")
+	r.Equal(firstFail, getMetricsStatusTime(wfCtx, "step", "fail"))
 
 	setMetricsStatusTime(wfCtx, "step", "fail", time.Now().Add(-time.Minute).Unix())
 	res, err = handleFailCompare(wfCtx, "step", "1", vars)
