@@ -119,10 +119,11 @@ func handleSuccessCompare(wfCtx wfContext.Context, stepID, valueStr string, vars
 func handleFailCompare(wfCtx wfContext.Context, stepID, valueStr string, vars PromVars) (*PromReturns, error) {
 	// clean up success timeStamp
 	setMetricsStatusTime(wfCtx, stepID, "success", 0)
-	ft := getMetricsStatusTime(wfCtx, stepID, "")
+	ft := getMetricsStatusTime(wfCtx, stepID, "fail")
 
 	if ft == 0 {
 		// first failed
+		setMetricsStatusTime(wfCtx, stepID, "fail", time.Now().Unix())
 		return &PromReturns{
 			Result:  false,
 			Failed:  false,
