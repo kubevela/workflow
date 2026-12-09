@@ -471,7 +471,7 @@ func (r *workflowRunPatcher) resetStepGuard() {
 
 // setStepGuard sets the step guard to steps.
 func (r *workflowRunPatcher) setStepGuard(steps int) {
-	executor.StepStatusCache.Store(fmt.Sprintf("%s-%s", r.run.Name, r.run.Namespace), steps)
+	executor.StepStatusCache.Store(executor.StepStatusCacheKey(r.run.Name, r.run.Namespace), steps)
 }
 
 // recordOwnWrite remembers the copy of run a reconcile finished with. Patch and Update refresh
@@ -523,7 +523,7 @@ func (r *WorkflowRunReconciler) doWorkflowFinish(wr *v1alpha1.WorkflowRun) {
 	wr.Status.Finished = true
 	wr.Status.EndTime = metav1.Now()
 	metrics.WorkflowRunFinishedTimeHistogram.WithLabelValues(string(wr.Status.Phase)).Observe(wr.Status.EndTime.Sub(wr.Status.StartTime.Time).Seconds())
-	executor.StepStatusCache.Delete(fmt.Sprintf("%s-%s", wr.Name, wr.Namespace))
+	executor.StepStatusCache.Delete(executor.StepStatusCacheKey(wr.Name, wr.Namespace))
 	wfContext.CleanupMemoryStore(wr.Name, wr.Namespace)
 }
 
