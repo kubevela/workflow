@@ -150,7 +150,7 @@ func TestAFailedStatusWriteSetsTheStepGuardBack(t *testing.T) {
 				return errors.New("etcd unavailable")
 			},
 		}).Build()
-	key := "deploy-default"
+	key := executor.StepStatusCacheKey("deploy", "default")
 	executor.StepStatusCache.Put(key, 3, ReconcileTimeout)
 
 	p := newWorkflowRunPatcher(cli, cli, run)
@@ -408,7 +408,7 @@ func TestARestartConflictSetsTheStepGuardFromTheRestartedRun(t *testing.T) {
 	reconciling := &v1alpha1.WorkflowRun{}
 	require.NoError(t, cli.Get(ctx, client.ObjectKeyFromObject(run), reconciling))
 	p := newWorkflowRunPatcher(cli, cli, reconciling)
-	key := "deploy-default"
+	key := executor.StepStatusCacheKey("deploy", "default")
 	executor.StepStatusCache.Put(key, 2, ReconcileTimeout)
 
 	user := &v1alpha1.WorkflowRun{}

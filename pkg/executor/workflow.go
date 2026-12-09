@@ -66,6 +66,15 @@ const (
 	stepStatusCacheTTL = time.Minute * 3
 )
 
+// StepStatusCacheKey is the step guard key for the workflow name in namespace.
+// Names and namespaces may contain dashes but never a slash, so the key is
+// unique per workflow; name-namespace was not (x-a in b and x in a-b both
+// gave x-a-b). Callers outside this package that seed or clear the guard,
+// such as the KubeVela application controller, must use it too.
+func StepStatusCacheKey(name, namespace string) string {
+	return namespace + "/" + name
+}
+
 // InitStepStatusCache initializes the StepStatusCache. Must be called once at startup.
 func InitStepStatusCache(ctx context.Context) {
 	stepStatusCacheOnce.Do(func() {
@@ -109,7 +118,7 @@ func InitializeWorkflowInstance(instance *types.WorkflowInstance) {
 			Mode:      mode,
 			StartTime: metav1.Now(),
 		}
-		StepStatusCache.Delete(fmt.Sprintf("%s-%s", instance.Name, instance.Namespace))
+		StepStatusCache.Delete(StepStatusCacheKey(instance.Name, instance.Namespace))
 		wfContext.CleanupMemoryStore(instance.Name, instance.Namespace)
 	}
 }
@@ -120,7 +129,7 @@ func (w *workflowExecutor) ExecuteRunners(ctx monitorContext.Context, taskRunner
 	status := &w.instance.Status
 	status.Dependencies = dependencies(w.instance)
 	dagMode := status.Mode.Steps == v1alpha1.WorkflowModeDAG
-	cacheKey := fmt.Sprintf("%s-%s", w.instance.Name, w.instance.Namespace)
+	cacheKey := StepStatusCacheKey(w.instance.Name, w.instance.Namespace)
 
 	allRunnersDone, allRunnersSucceeded := checkRunners(taskRunners, w.instance.Status)
 	if status.Finished {
