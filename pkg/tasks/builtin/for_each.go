@@ -135,8 +135,8 @@ func (tr *forEachTaskRunner) FillContextData(ctx monitorContext.Context, process
 }
 
 // Run resolves the items, then runs one iteration per item.
-func (tr *forEachTaskRunner) Run(ctx wfContext.Context, options *types.TaskRunOptions) (v1alpha1.StepStatus, *types.Operation, error) {
-	status := v1alpha1.StepStatus{
+func (tr *forEachTaskRunner) Run(ctx wfContext.Context, options *types.TaskRunOptions) (status v1alpha1.StepStatus, operation *types.Operation, rErr error) {
+	status = v1alpha1.StepStatus{
 		ID:   tr.id,
 		Name: tr.name,
 		Type: tr.step.Type,
@@ -147,6 +147,9 @@ func (tr *forEachTaskRunner) Run(ctx wfContext.Context, options *types.TaskRunOp
 		}
 	}
 	tracer := options.GetTracer(tr.id, tr.step).AddTag("step_name", tr.name, "step_type", tr.step.Type)
+	defer func() {
+		tracer.Commit(string(status.Phase))
+	}()
 	resetter := tr.FillContextData(tracer, tr.pCtx)
 	defer resetter(tr.pCtx)
 	basicVal, err := custom.MakeBasicValue(tracer, providers.DefaultCompiler.Get(), nil, tr.pCtx)
@@ -237,7 +240,7 @@ func (tr *forEachTaskRunner) Run(ctx wfContext.Context, options *types.TaskRunOp
 
 	// Every pass counts, run or not, so a loop that has not reached its last pass reads
 	// as running unless it has timed out or a pass is suspended.
-	status, operation := getStepGroupStatus(status, e.GetStepStatus(tr.name), e.GetOperation(), countSteps(iterations))
+	status, operation = getStepGroupStatus(status, e.GetStepStatus(tr.name), e.GetOperation(), countSteps(iterations))
 	if status.Phase == v1alpha1.WorkflowStepPhaseFailed {
 		if message := tr.failureMessage(e.GetStepStatus(tr.name), items, labels); message != "" {
 			status.Message = message
