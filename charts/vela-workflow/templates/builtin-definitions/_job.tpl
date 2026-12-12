@@ -1,4 +1,12 @@
 {{/*
+Returns "true" unless builtinDefinitions.enabled is false. An upgrade with
+--reuse-values from a release that predates the value renders it unset.
+*/}}
+{{- define "kubevela.builtinDefinitionsEnabled" -}}
+{{- if ne (toString (index (.Values.builtinDefinitions | default dict) "enabled")) "false" -}}true{{- end -}}
+{{- end -}}
+
+{{/*
 Returns builtinDefinitions.job as YAML, filled with defaults for upgrades that
 use --reuse-values from a release that predates these values.
 */}}
@@ -60,6 +68,9 @@ spec:
             - /bin/sh
             - -c
             - |
+              {{- if ne .action "keep" }}
+              {{- $root.Files.Get "files/builtin-definitions/own.sh" | nindent 14 }}
+              {{- end }}
               {{- $root.Files.Get (printf "files/builtin-definitions/%s.sh" .action) | nindent 14 }}
           env:
             - name: HOME
@@ -76,6 +87,8 @@ spec:
               value: {{ $job.rolloutTimeoutSeconds | quote }}
             - name: APPLY_RETRIES
               value: {{ $job.applyRetries | quote }}
+            - name: FIELD_MANAGER
+              value: vela-workflow-builtin-definitions
             - name: BUILTIN_DEFINITIONS
               value: {{ join " " $refs | quote }}
             - name: WEBHOOK_CONFIGURATION
