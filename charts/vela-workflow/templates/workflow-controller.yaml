@@ -103,6 +103,9 @@ spec:
       {{- toYaml . | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ include "kubevela.serviceAccountName" . }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       securityContext:
       {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:
@@ -202,8 +205,11 @@ spec:
           {{- end }}
           resources:
           {{- toYaml .Values.resources | nindent 12 }}
-          {{ if .Values.admissionWebhooks.enabled }}
           ports:
+            - containerPort: 8080
+              name: metrics
+              protocol: TCP
+          {{- if .Values.admissionWebhooks.enabled }}
             - containerPort: {{ .Values.webhookService.port }}
               name: webhook-server
               protocol: TCP
