@@ -198,8 +198,44 @@ func (wf *WorkflowContext) LoadFromConfigMap(_ context.Context, cm corev1.Config
 	}
 	data := cm.Data
 
+	if depth := nesting(data[ConfigMapKeyVars]); depth > maxVarsDepth {
+		return fmt.Errorf("the vars of context ConfigMap %s/%s are nested %d deep, more than the %d a workflow stores", cm.Namespace, cm.Name, depth, maxVarsDepth)
+	}
 	wf.vars = cuecontext.New().CompileString(data[ConfigMapKeyVars])
 	return nil
+}
+
+// maxVarsDepth is how deeply the vars a context ConfigMap holds may nest.
+const maxVarsDepth = 1000
+
+// nesting is how deeply src, CUE as writeToStore writes it, nests structs and
+// lists, not counting brackets inside strings.
+func nesting(src string) int {
+	depth, deepest := 0, 0
+	for i := 0; i < len(src); i++ {
+		switch c := src[i]; c {
+		case '{', '[', '(':
+			depth++
+			deepest = max(deepest, depth)
+		case '}', ']', ')':
+			depth--
+		case '"':
+			if strings.HasPrefix(src[i:], `"""`) {
+				end := strings.Index(src[i+3:], `"""`)
+				if end < 0 {
+					return deepest
+				}
+				i += end + 5
+				continue
+			}
+			for i++; i < len(src) && src[i] != '"'; i++ {
+				if src[i] == '\\' {
+					i++
+				}
+			}
+		}
+	}
+	return deepest
 }
 
 // StoreRef return the store reference of workflow context.
@@ -327,6 +363,25 @@ func LoadContext(ctx context.Context, ns, name, ctxName string) (Context, error)
 		return nil, err
 	}
 	return wfCtx, nil
+}
+
+// LoadOwnContext is LoadContext for a context the workflow named name made
+// itself with NewContext: ctxName is its context name, with or without the
+// five-character suffix NewContext adds, and the ConfigMap is owned by owner.
+// Any other reference is not loaded, and the second return is false.
+func LoadOwnContext(ctx context.Context, ns, name, ctxName string, owner []metav1.OwnerReference) (Context, bool, error) {
+	suffix, found := strings.CutPrefix(ctxName, generateStoreName(name))
+	if !found || (suffix != "" && (len(suffix) != 6 || suffix[0] != '-')) {
+		return nil, false, nil
+	}
+	wfCtx, err := LoadContext(ctx, ns, name, ctxName)
+	if err != nil {
+		return nil, false, err
+	}
+	if store := wfCtx.GetStore(); !EnableInMemoryContext && !reflect.DeepEqual(store.OwnerReferences, owner) {
+		return nil, false, nil
+	}
+	return wfCtx, true, nil
 }
 
 // generateStoreName generates the config map name of workflow context.
