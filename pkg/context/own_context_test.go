@@ -67,6 +67,29 @@ func TestLoadOwnContext(t *testing.T) {
 	require.Error(t, err, "a missing ConfigMap is an error, as LoadContext reports it")
 }
 
+// The owner is checked before the vars are compiled: a ConfigMap the workflow does not own is
+// not loaded whatever it holds, while the workflow's own is still refused when nested too deep.
+func TestLoadOwnContextChecksOwnerFirst(t *testing.T) {
+	owner := []metav1.OwnerReference{{APIVersion: "core.oam.dev/v1beta1", Kind: "Application", Name: "app", UID: "uid-1"}}
+	deep := "x: " + strings.Repeat("[", maxVarsDepth+1) + strings.Repeat("]", maxVarsDepth+1)
+	cm := func(name string, owners []metav1.OwnerReference) *corev1.ConfigMap {
+		return &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", OwnerReferences: owners},
+			Data: map[string]string{ConfigMapKeyVars: deep}}
+	}
+	singleton.KubeClient.Set(fake.NewClientBuilder().WithObjects(
+		cm("workflow-app-context-other", []metav1.OwnerReference{{Name: "someone-else", UID: "uid-2"}}),
+		cm("workflow-app-context-owned", owner),
+	).Build())
+	ctx := context.Background()
+
+	_, ok, err := LoadOwnContext(ctx, "default", "app", "workflow-app-context-other", owner)
+	require.NoError(t, err)
+	require.False(t, ok)
+
+	_, _, err = LoadOwnContext(ctx, "default", "app", "workflow-app-context-owned", owner)
+	require.ErrorContains(t, err, "nested")
+}
+
 // Vars nested deeper than any value a step stores are refused before they are compiled.
 func TestLoadFromConfigMapRefusesDeepVars(t *testing.T) {
 	deep := strings.Repeat("{a:", maxVarsDepth+1) + "1" + strings.Repeat("}", maxVarsDepth+1)

@@ -342,24 +342,37 @@ func getMemoryStore(key string) *sync.Map {
 
 // LoadContext load workflow context from store.
 func LoadContext(ctx context.Context, ns, name, ctxName string) (Context, error) {
+	store, err := getStore(ns, ctxName)
+	if err != nil {
+		return nil, err
+	}
+	return loadStore(ctx, ns, name, store)
+}
+
+// getStore reads the context ConfigMap named ctxName, from memory or the cluster.
+func getStore(ns, ctxName string) (*corev1.ConfigMap, error) {
 	var store corev1.ConfigMap
 	store.Name = ctxName
 	store.Namespace = ns
-	cli := singleton.KubeClient.Get()
 	if EnableInMemoryContext {
 		MemStore.GetOrCreateInMemoryContext(&store)
-	} else if err := cli.Get(context.Background(), client.ObjectKey{
+	} else if err := singleton.KubeClient.Get().Get(context.Background(), client.ObjectKey{
 		Namespace: ns,
 		Name:      ctxName,
 	}, &store); err != nil {
 		return nil, err
 	}
+	return &store, nil
+}
+
+// loadStore makes the context of the workflow named name from its ConfigMap.
+func loadStore(ctx context.Context, ns, name string, store *corev1.ConfigMap) (Context, error) {
 	memCache := getMemoryStore(memoryStoreKey(name, ns))
 	wfCtx := &WorkflowContext{
-		store:       &store,
+		store:       store,
 		memoryStore: memCache,
 	}
-	if err := wfCtx.LoadFromConfigMap(ctx, store); err != nil {
+	if err := wfCtx.LoadFromConfigMap(ctx, *store); err != nil {
 		return nil, err
 	}
 	return wfCtx, nil
@@ -374,12 +387,16 @@ func LoadOwnContext(ctx context.Context, ns, name, ctxName string, owner []metav
 	if !found || (suffix != "" && (len(suffix) != 6 || suffix[0] != '-')) {
 		return nil, false, nil
 	}
-	wfCtx, err := LoadContext(ctx, ns, name, ctxName)
+	store, err := getStore(ns, ctxName)
 	if err != nil {
 		return nil, false, err
 	}
-	if store := wfCtx.GetStore(); !EnableInMemoryContext && !reflect.DeepEqual(store.OwnerReferences, owner) {
+	if !EnableInMemoryContext && !reflect.DeepEqual(store.OwnerReferences, owner) {
 		return nil, false, nil
+	}
+	wfCtx, err := loadStore(ctx, ns, name, store)
+	if err != nil {
+		return nil, false, err
 	}
 	return wfCtx, true, nil
 }
