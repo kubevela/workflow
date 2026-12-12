@@ -404,12 +404,16 @@ func (w *workflowExecutor) makeContext(ctx context.Context, name string) (wfCont
 	// clear the user info in context
 	ctx = request.WithUser(ctx, nil)
 	status := &w.instance.Status
+	// The context the status names is loaded only when this workflow made it; any other
+	// reference is replaced by a context of its own.
 	if status.ContextBackend != nil {
-		wfCtx, err := wfContext.LoadContext(ctx, w.instance.Namespace, w.instance.Name, w.instance.Status.ContextBackend.Name)
+		wfCtx, own, err := wfContext.LoadOwnContext(ctx, w.instance.Namespace, w.instance.Name, w.instance.Status.ContextBackend.Name, w.instance.ChildOwnerReferences)
 		if err != nil {
 			return nil, errors.WithMessage(err, "load context")
 		}
-		return wfCtx, nil
+		if own {
+			return wfCtx, nil
+		}
 	}
 
 	wfCtx, err := wfContext.NewContext(ctx, w.instance.Namespace, name, w.instance.ChildOwnerReferences)
