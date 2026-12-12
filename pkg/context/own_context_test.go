@@ -47,7 +47,6 @@ func TestLoadOwnContext(t *testing.T) {
 		cm("workflow-app-context-xyzwv", []metav1.OwnerReference{{Name: "someone-else", UID: "uid-2"}}),
 	).Build()
 	singleton.KubeClient.Set(cli)
-	t.Cleanup(singleton.KubeClient.Reload)
 	ctx := context.Background()
 
 	for _, name := range []string{"workflow-app-context", "workflow-app-context-abcde"} {
