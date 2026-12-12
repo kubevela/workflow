@@ -102,3 +102,32 @@ func TestLoadFromConfigMapRefusesDeepVars(t *testing.T) {
 	wf = &WorkflowContext{}
 	require.NoError(t, wf.LoadFromConfigMap(context.Background(), corev1.ConfigMap{Data: map[string]string{ConfigMapKeyVars: shallow}}))
 }
+
+// Depth is counted on CUE's own tokens, so brackets in comments, byte strings, raw strings and
+// interpolations count as the parser sees them.
+func TestNestingCountsTokens(t *testing.T) {
+	deep := strings.Repeat("{a:", maxVarsDepth+1) + "1" + strings.Repeat("}", maxVarsDepth+1)
+	opens := strings.Repeat("{[(", maxVarsDepth)
+	closes := strings.Repeat("}])", maxVarsDepth)
+	for name, src := range map[string]string{
+		"closers in a comment":          "// " + closes + "\nx: " + deep,
+		"closers in bytes":              "x: '" + closes + "'\ny: " + deep,
+		"closers in a raw string":       "x: #\"" + closes + "\"#\ny: " + deep,
+		"escaped quote in a raw string": "x: #\"\\\"#\ny: " + deep,
+		"stray closers first":           closes + "\nx: " + deep,
+		"value in an interpolation":     `x: "\(` + deep + `)"`,
+	} {
+		require.Greater(t, nesting(src), maxVarsDepth, name)
+	}
+	for name, src := range map[string]string{
+		"openers in a comment":            "// " + opens + "\nx: {a: 1}",
+		"openers in bytes":                "x: '" + opens + "'",
+		"openers in a raw string":         "x: #\"" + opens + "\"#",
+		"openers in a multi-line string":  "x: \"\"\"\n" + opens + "\n\"\"\"",
+		"openers beside an interpolation": `a: 1, x: "\(a) ` + opens + ` \(a) ` + opens + `"`,
+	} {
+		require.LessOrEqual(t, nesting(src), 2, name)
+		wf := &WorkflowContext{}
+		require.NoError(t, wf.LoadFromConfigMap(context.Background(), corev1.ConfigMap{Data: map[string]string{ConfigMapKeyVars: src}}), name)
+	}
+}

@@ -26,6 +26,8 @@ import (
 
 	"cuelang.org/go/cue"
 	"cuelang.org/go/cue/cuecontext"
+	"cuelang.org/go/cue/scanner"
+	"cuelang.org/go/cue/token"
 	"github.com/pkg/errors"
 	corev1 "k8s.io/api/core/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
@@ -208,34 +210,37 @@ func (wf *WorkflowContext) LoadFromConfigMap(_ context.Context, cm corev1.Config
 // maxVarsDepth is how deeply the vars a context ConfigMap holds may nest.
 const maxVarsDepth = 1000
 
-// nesting is how deeply src, CUE as writeToStore writes it, nests structs and
-// lists, not counting brackets inside strings.
+// nesting is how deeply src nests structs, lists and parentheses, counted on
+// the tokens CUE's parser reads, so brackets in comments and strings do not
+// count and those in an interpolation do.
 func nesting(src string) int {
+	var s scanner.Scanner
+	s.Init(token.NewFile("", -1, len(src)), []byte(src), nil, 0)
+	// interpolations holds, for each interpolation still open, the depth its
+	// parentheses close back to.
+	var interpolations []int
 	depth, deepest := 0, 0
-	for i := 0; i < len(src); i++ {
-		switch c := src[i]; c {
-		case '{', '[', '(':
+	for {
+		switch _, tok, _ := s.Scan(); tok {
+		case token.EOF:
+			return deepest
+		case token.INTERPOLATION:
+			interpolations = append(interpolations, depth)
+		case token.LBRACE, token.LBRACK, token.LPAREN:
 			depth++
 			deepest = max(deepest, depth)
-		case '}', ']', ')':
-			depth--
-		case '"':
-			if strings.HasPrefix(src[i:], `"""`) {
-				end := strings.Index(src[i+3:], `"""`)
-				if end < 0 {
-					return deepest
-				}
-				i += end + 5
-				continue
-			}
-			for i++; i < len(src) && src[i] != '"'; i++ {
-				if src[i] == '\\' {
-					i++
+		case token.RBRACE, token.RBRACK:
+			depth = max(depth-1, 0)
+		case token.RPAREN:
+			depth = max(depth-1, 0)
+			if n := len(interpolations); n > 0 && interpolations[n-1] == depth {
+				interpolations = interpolations[:n-1]
+				if strings.HasSuffix(s.ResumeInterpolation(), "(") {
+					interpolations = append(interpolations, depth)
 				}
 			}
 		}
 	}
-	return deepest
 }
 
 // StoreRef return the store reference of workflow context.
