@@ -66,24 +66,23 @@ func Output(ctx wfContext.Context, taskValue cue.Value, step oamv1alpha1.Workflo
 		SetAdditionalNameInStatus(stepStatus, step.Name, step.Properties, status)
 		for _, output := range step.Outputs {
 			v, err := value.LookupValueByScript(taskValue, output.ValueFrom)
-			if (err != nil && strings.Contains(err.Error(), "not exist") || v.Err() != nil) && !strings.Contains(output.ValueFrom, "$returns.") {
-				var returns string
-				parts := strings.Split(output.ValueFrom, "output.")
-				switch {
-				case len(parts) > 1 && parts[0] == "":
-					returns = fmt.Sprintf("output.$returns.%s", strings.Join(parts[1:], "."))
-				case len(parts) > 1:
-					returns = fmt.Sprintf("%soutput.$returns.%s", parts[0], strings.Join(parts[1:], "."))
-				default:
-					returns = fmt.Sprintf("%s.$returns", output.ValueFrom)
-				}
-				// The provider's $returns is only a fallback: when it is not
-				// there either, the error is the path's own, the lookup's or
-				// the value's.
-				if rv, rerr := value.LookupValueByScript(taskValue, returns); rerr == nil {
-					v, err = rv, nil
-				} else if err == nil {
-					err = v.Err()
+			if !strings.Contains(output.ValueFrom, "$returns.") {
+				if err != nil && strings.Contains(err.Error(), "not exist") || v.Err() != nil {
+					// The provider's $returns is only a fallback: when it is not
+					// there either, the error is the path's own, the lookup's or
+					// the value's.
+					if rv, rerr := lookupOutputInReturns(taskValue, output.ValueFrom); rerr == nil {
+						v, err = rv, nil
+					} else if err == nil {
+						err = v.Err()
+					}
+				} else if err == nil && v.Validate(cue.Concrete(true)) != nil {
+					// A script, such as one that imports a package, reports no error
+					// when it reads a field that the provider returns under $returns,
+					// only an incomplete value. Use $returns when it gives a concrete one.
+					if rv, rerr := lookupOutputInReturns(taskValue, output.ValueFrom); rerr == nil && rv.Validate(cue.Concrete(true)) == nil {
+						v = rv
+					}
 				}
 			}
 			// if the error is not nil and the step is not skipped, return the error
@@ -104,6 +103,20 @@ func Output(ctx wfContext.Context, taskValue cue.Value, step oamv1alpha1.Workflo
 		return errors.New(errMsg)
 	}
 	return nil
+}
+
+func lookupOutputInReturns(taskValue cue.Value, valueFrom string) (cue.Value, error) {
+	var returns string
+	parts := strings.Split(valueFrom, "output.")
+	switch {
+	case len(parts) > 1 && parts[0] == "":
+		returns = fmt.Sprintf("output.$returns.%s", strings.Join(parts[1:], "."))
+	case len(parts) > 1:
+		returns = fmt.Sprintf("%soutput.$returns.%s", parts[0], strings.Join(parts[1:], "."))
+	default:
+		returns = fmt.Sprintf("%s.$returns", valueFrom)
+	}
+	return value.LookupValueByScript(taskValue, returns)
 }
 
 // SetAdditionalNameInStatus sets additional name from properties to status map
