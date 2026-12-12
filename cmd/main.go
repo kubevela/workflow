@@ -86,6 +86,7 @@ func init() {
 
 func main() {
 	var metricsAddr, logFilePath, probeAddr, pprofAddr, leaderElectionResourceLock, userAgent, certDir string
+	var webhookTLSSecret, webhookConfiguration, webhookFailurePolicy string
 	var backupStrategy, backupIgnoreStrategy, backupPersistType, groupByLabel, backupConfigSecretName, backupConfigSecretNamespace string
 	var workflowHTTPDenyConfigTemplateName string
 	var enableLeaderElection, useWebhook, logDebug, backupCleanOnBackup bool
@@ -116,6 +117,9 @@ func main() {
 	flag.BoolVar(&useWebhook, "use-webhook", false, "Enable Admission Webhook")
 	flag.StringVar(&certDir, "webhook-cert-dir", "/k8s-webhook-server/serving-certs", "Admission webhook cert/key dir.")
 	flag.IntVar(&webhookPort, "webhook-port", 9443, "admission webhook listen address")
+	flag.StringVar(&webhookTLSSecret, "webhook-tls-secret", "", "Secret containing the admission webhook serving certificate, as <namespace>/<name>.")
+	flag.StringVar(&webhookConfiguration, "webhook-configuration", "", "Name of the MutatingWebhookConfiguration and ValidatingWebhookConfiguration to patch.")
+	flag.StringVar(&webhookFailurePolicy, "webhook-failure-policy", "", "Failure policy to apply after the admission webhook starts serving.")
 	flag.IntVar(&controllerArgs.ConcurrentReconciles, "concurrent-reconciles", 4, "concurrent-reconciles is the concurrent reconcile number of the controller. The default value is 4")
 	flag.BoolVar(&controllerArgs.IgnoreWorkflowWithoutControllerRequirement, "ignore-workflow-without-controller-requirement", false, "If true, workflow controller will not process the workflowrun without 'workflowrun.oam.dev/controller-version-require' annotation")
 	flag.Float64Var(&qps, "kube-api-qps", 50, "the qps for reconcile clients. Low qps may lead to low throughput. High qps may give stress to api-server. Raise this value if concurrent-reconciles is set to be high.")
@@ -133,6 +137,9 @@ func main() {
 	flag.BoolVar(&backupCleanOnBackup, "backup-clean-on-backup", false, "Set the auto clean for backup workflow records, default is false")
 	flag.StringVar(&backupConfigSecretName, "backup-config-secret-name", "backup-config", "Set the secret name for backup workflow configs, default is backup-config")
 	flag.StringVar(&backupConfigSecretNamespace, "backup-config-secret-namespace", "vela-system", "Set the secret namespace for backup workflow configs, default is backup-config")
+	flag.DurationVar(&httpguard.MaxRequestTimeout, "max-workflow-http-timeout", httpguard.MaxRequestTimeout, "Set the longest timeout a workflow HTTP request may set; a request holds a reconcile worker for its duration")
+	flag.Func("workflow-http-nat64-prefix", "Add a network-specific NAT64 prefix (RFC 6052: /32, /40, /48, /56, /64 or /96); a workflow HTTP request to an address under it is judged by the IPv4 address it carries. Repeat for more than one", httpguard.AddNAT64Prefix)
+	flag.Int64Var(&httpguard.MaxResponseBytes, "max-workflow-http-response-bytes", httpguard.MaxResponseBytes, "Set the largest response body, in bytes, a workflow HTTP request may read")
 	flag.StringVar(&workflowHTTPDenyConfigTemplateName, "workflow-http-deny-config-template-name", httpguard.WorkflowHTTPDenyConfigTemplate, "Discover and merge ConfigMaps produced by this ConfigTemplate in the controller namespace")
 	flag.BoolVar(&providers.EnableExternalPackageForDefaultCompiler, "enable-external-package-for-default-compiler", true, "Enable external package for default compiler")
 	flag.BoolVar(&providers.EnableExternalPackageWatchForDefaultCompiler, "enable-external-package-watch-for-default-compiler", false, "Enable external package watch for default compiler")
@@ -152,6 +159,10 @@ func main() {
 	klog.InitFlags(nil)
 	flag.CommandLine.AddGoFlagSet(goflag.CommandLine)
 	flag.Parse()
+	if err := httpguard.CheckBounds(); err != nil {
+		klog.ErrorS(err, "Invalid workflow HTTP bounds")
+		os.Exit(1)
+	}
 	wfupgrade.InitCompatibilityCache(context.Background(), wfupgrade.CompatibilityCacheSize)
 	rootCtx := ctrl.SetupSignalHandler()
 	httpProvider.InitRateLimiter(rootCtx)
@@ -217,6 +228,14 @@ func main() {
 		utilruntime.Must(triggerv1alpha1.AddToScheme(scheme))
 	}
 
+	certClient, webhookTLS, err := setupRuntimeWebhookTLS(rootCtx, restConfig, useWebhook,
+		webhookTLSSecret, webhookConfiguration, webhookFailurePolicy, certDir)
+	if err != nil {
+		klog.ErrorS(err, "Unable to configure runtime webhook TLS")
+		os.Exit(1)
+	}
+	runtimeWebhookCerts := certClient != nil
+
 	leaderElectionID := fmt.Sprintf("workflow-%s", strings.ToLower(strings.ReplaceAll(version.VelaVersion, ".", "-")))
 	leaderElectionID += sharding.GetShardIDSuffix()
 	mgr, err := ctrl.NewManager(restConfig, ctrl.Options{
@@ -241,6 +260,10 @@ func main() {
 	if err != nil {
 		klog.Error(err, "unable to start manager")
 		os.Exit(1)
+	}
+	if runtimeWebhookCerts {
+		started := mgr.GetWebhookServer().StartedChecker()
+		go resyncWebhookTLS(rootCtx, certClient, webhookTLS, certDir, func() bool { return started(nil) == nil })
 	}
 
 	kubeClient := mgr.GetClient()
@@ -267,6 +290,7 @@ func main() {
 	}
 
 	if err = (&controllers.WorkflowRunReconciler{
+		APIReader:         mgr.GetAPIReader(),
 		Client:            kubeClient,
 		Scheme:            mgr.GetScheme(),
 		Recorder:          event.NewAPIRecorder(mgr.GetEventRecorderFor("WorkflowRun")),

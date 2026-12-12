@@ -1,3 +1,4 @@
+{{- $runtimeWebhookCerts := include "kubevela.webhookRuntimeCerts" . -}}
 {{- if .Values.serviceAccount.create -}}
 apiVersion: v1
 kind: ServiceAccount
@@ -118,6 +119,11 @@ spec:
             - "--use-webhook=true"
             - "--webhook-port={{ .Values.webhookService.port }}"
             - "--webhook-cert-dir={{ .Values.admissionWebhooks.certificate.mountPath }}"
+            {{- if $runtimeWebhookCerts }}
+            - "--webhook-tls-secret={{ .Release.Namespace }}/{{ include "kubevela.fullname" . }}-admission"
+            - "--webhook-configuration={{ include "kubevela.fullname" . }}-admission"
+            - "--webhook-failure-policy={{ .Values.admissionWebhooks.failurePolicy }}"
+            {{- end }}
             {{ end }}
             {{ if ne .Values.logFilePath "" }}
             - "--log-file-path={{ .Values.logFilePath }}"
@@ -138,6 +144,25 @@ spec:
             - "--max-workflow-failed-backoff-time={{ .Values.workflow.backoff.maxTime.failedState }}"
             - "--max-workflow-step-error-retry-times={{ .Values.workflow.step.errorRetryTimes }}"
             - "--max-for-each-items={{ .Values.workflow.step.forEachMaxItems }}"
+            {{- $maxTimeout := toString .Values.workflow.http.maxTimeout }}
+            {{- if or (not (regexMatch "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$" $maxTimeout)) (regexMatch "^([0.]+(ns|us|µs|ms|s|m|h))+$" $maxTimeout) }}
+            {{- fail (printf "workflow.http.maxTimeout must be a positive Go duration with a unit, such as 60s or 1m30s; got %q" $maxTimeout) }}
+            {{- end }}
+            {{- $maxBytes := .Values.workflow.http.maxResponseBytes }}
+            {{- $wholeBytes := false }}
+            {{- if kindIs "float64" $maxBytes }}
+            {{- $wholeBytes = eq $maxBytes (floor $maxBytes) }}
+            {{- else }}
+            {{- $wholeBytes = regexMatch "^[0-9]+$" (toString $maxBytes) }}
+            {{- end }}
+            {{- if or (not $wholeBytes) (le (int64 $maxBytes) 0) }}
+            {{- fail (printf "workflow.http.maxResponseBytes must be a positive whole number of bytes, such as 1048576; got %v" $maxBytes) }}
+            {{- end }}
+            - "--max-workflow-http-timeout={{ .Values.workflow.http.maxTimeout }}"
+            - "--max-workflow-http-response-bytes={{ .Values.workflow.http.maxResponseBytes | int64 }}"
+            {{- range .Values.workflow.http.nat64Prefixes }}
+            - "--workflow-http-nat64-prefix={{ . }}"
+            {{- end }}
             - "--feature-gates=EnableWatchEventListener={{- .Values.workflow.enableWatchEventListener | toString -}}"
             - "--feature-gates=EnablePatchStatusAtOnce={{- .Values.workflow.enablePatchStatusAtOnce | toString -}}"
             - "--feature-gates=EnableSuspendOnFailure={{- .Values.workflow.enableSuspendOnFailure | toString -}}"
@@ -145,7 +170,7 @@ spec:
             - "--feature-gates=DisableWorkflowHTTP={{- .Values.workflow.disableWorkflowHTTP | toString -}}"
             - "--feature-gates=BlockPrivateHTTPAddresses={{- .Values.workflow.blockPrivateHTTPAddresses | toString -}}"
             - "--feature-gates=EnableCelExpressions={{- .Values.workflow.enableCelExpressions | toString -}}"
-            - "--workflow-http-deny-config-template-name={{ .Values.workflow.httpDeny.configTemplateName }}"
+            - "--workflow-http-deny-config-template-name={{ .Values.workflow.httpDeny.configTemplateName | default "" }}"
             - "--group-by-label={{ .Values.workflow.groupByLabel }}"
             - "--enable-external-package-for-default-compiler={{- .Values.workflow.enableExternalPackageForDefaultCompiler | toString -}}"
             - "--enable-external-package-watch-for-default-compiler={{- .Values.workflow.enableExternalPackageWatchForDefaultCompiler | toString -}}"
@@ -205,14 +230,21 @@ spec:
           volumeMounts:
             - mountPath: {{ .Values.admissionWebhooks.certificate.mountPath }}
               name: tls-cert-vol
+              {{- if not $runtimeWebhookCerts }}
               readOnly: true
+              {{- end }}
           {{ end }}
       {{ if .Values.admissionWebhooks.enabled }}
       volumes:
         - name: tls-cert-vol
+          {{- if $runtimeWebhookCerts }}
+          emptyDir:
+            medium: Memory
+          {{- else }}
           secret:
             defaultMode: 420
             secretName: {{ template "kubevela.fullname" . }}-admission
+          {{- end }}
       {{ end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:

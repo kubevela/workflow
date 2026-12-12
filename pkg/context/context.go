@@ -177,7 +177,9 @@ func (wf *WorkflowContext) sync(ctx context.Context) error {
 	store := &corev1.ConfigMap{}
 	if EnableInMemoryContext {
 		MemStore.UpdateInMemoryContext(wf.store)
-	} else if err := cli.Get(ctx, types.NamespacedName{
+		return nil
+	}
+	if err := cli.Get(ctx, types.NamespacedName{
 		Name:      wf.store.Name,
 		Namespace: wf.store.Namespace,
 	}, store); err != nil {
@@ -223,7 +225,7 @@ func NewContext(ctx context.Context, ns, name string, owner []metav1.OwnerRefere
 
 // CleanupMemoryStore cleans up memory store.
 func CleanupMemoryStore(name, ns string) {
-	workflowMemoryCache.Delete(fmt.Sprintf("%s-%s", name, ns))
+	workflowMemoryCache.Delete(memoryStoreKey(name, ns))
 }
 
 func newContext(ctx context.Context, ns, name string, owner []metav1.OwnerReference) (*WorkflowContext, error) {
@@ -270,7 +272,7 @@ func newContext(ctx context.Context, ns, name string, owner []metav1.OwnerRefere
 	store.Annotations = map[string]string{
 		AnnotationStartTimestamp: time.Now().String(),
 	}
-	memCache := getMemoryStore(fmt.Sprintf("%s-%s", name, ns))
+	memCache := getMemoryStore(memoryStoreKey(name, ns))
 	wfCtx := &WorkflowContext{
 		store:       store,
 		memoryStore: memCache,
@@ -280,6 +282,12 @@ func newContext(ctx context.Context, ns, name string, owner []metav1.OwnerRefere
 	wfCtx.vars = cuecontext.New().CompileString("")
 
 	return wfCtx, err
+}
+
+// memoryStoreKey keys a workflow's memory store by namespace/name, which is
+// unique per workflow, unlike name-namespace.
+func memoryStoreKey(name, ns string) string {
+	return ns + "/" + name
 }
 
 func getMemoryStore(key string) *sync.Map {
@@ -310,7 +318,7 @@ func LoadContext(ctx context.Context, ns, name, ctxName string) (Context, error)
 	}, &store); err != nil {
 		return nil, err
 	}
-	memCache := getMemoryStore(fmt.Sprintf("%s-%s", name, ns))
+	memCache := getMemoryStore(memoryStoreKey(name, ns))
 	wfCtx := &WorkflowContext{
 		store:       &store,
 		memoryStore: memCache,

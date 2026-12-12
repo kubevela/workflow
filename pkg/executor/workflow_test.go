@@ -2470,7 +2470,7 @@ var _ = Describe("Test Workflow", func() {
 			}},
 		}
 
-		cacheKey := instance.Name + "-" + instance.Namespace
+		cacheKey := StepStatusCacheKey(instance.Name, instance.Namespace)
 		InitStepStatusCache(context.Background())
 		StepStatusCache.Delete(cacheKey)
 		DeferCleanup(func() {
