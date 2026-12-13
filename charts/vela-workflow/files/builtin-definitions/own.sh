@@ -18,7 +18,8 @@ own() {
       [ "${2:-}" = present ] || cp "$f" "$1/"
       continue
     fi
-    # keep.sh's helm.sh/resource-policy annotation is the chart's own.
+    # keep.sh's helm.sh/resource-policy annotation, and the annotations map's own
+    # marker beside it, are the chart's; any other "." marker is ownership.
     verdict=$(printf '%s' "$live" | jq -r --arg me "$FIELD_MANAGER" \
       --arg release "$RELEASE_NAME" --arg namespace "$CONTROLLER_NAMESPACE" '
       (.metadata.annotations // {}) as $a
@@ -27,7 +28,8 @@ own() {
       | ([.metadata.managedFields[]?
           | select(.manager as $m | $ours | index($m) | not)
           | select([.fieldsV1 // {} | paths(type == "object" and length == 0)
-              | select(.[0] != "f:status" and .[-1] != "."
+              | select(.[0] != "f:status"
+                and . != ["f:metadata", "f:annotations", "."]
                 and . != ["f:metadata", "f:annotations", "f:helm.sh/resource-policy"])] | length > 0)
           | .manager] | unique) as $others
       | if ($others | length) > 0 then $others | join(", ")

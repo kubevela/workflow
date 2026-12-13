@@ -2,6 +2,9 @@
 {{- if $pdb.enabled }}
 {{- $replicas := int .Values.replicaCount }}
 {{- $min := toString (ternary $pdb.minAvailable 1 (hasKey $pdb "minAvailable")) }}
+{{- if not (regexMatch "^[0-9]+%?$" $min) }}
+{{- fail (printf "podDisruptionBudget.minAvailable must be a whole number of pods or a percentage such as 50%%, not %s" $min) }}
+{{- end }}
 {{- /* Kubernetes rounds a percentage minAvailable up. */}}
 {{- $kept := int $min }}
 {{- if hasSuffix "%" $min }}
