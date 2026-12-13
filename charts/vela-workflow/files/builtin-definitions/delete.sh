@@ -1,6 +1,6 @@
 #!/bin/sh
-# Runs before uninstall and removes definitions that are no longer regular Helm
-# resources. A rendered chart applied directly must not trigger deletion.
+# Runs before uninstall and removes the definitions this chart applied. A
+# rendered chart applied directly must not trigger deletion.
 set -eu
 
 uninstalling=$(kubectl -n "$CONTROLLER_NAMESPACE" get secrets,configmaps \
@@ -10,9 +10,10 @@ if [ -z "$uninstalling" ]; then
   exit 0
 fi
 
-set -- /definitions/*.yaml
+own /tmp/delete present
+set -- /tmp/delete/*.yaml
 if [ ! -e "$1" ]; then
   exit 0
 fi
 
-kubectl delete -f /definitions --ignore-not-found --wait=false
+kubectl delete -f /tmp/delete --ignore-not-found --wait=false

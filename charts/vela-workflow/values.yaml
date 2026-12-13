@@ -7,12 +7,14 @@
 ## @param systemDefinitionNamespace System definition namespace, if unspecified, will use built-in variable `.Release.Namespace`.
 systemDefinitionNamespace:
 
+## @param builtinDefinitions.enabled Apply the built-in WorkflowStepDefinitions. Each is applied only where it is missing or already this chart's, so KubeVela's own steps of the same names stay KubeVela's, and an uninstall deletes only those the chart applied. Setting it to false leaves any it applied before in place
 ## @param builtinDefinitions.job.image.repository Image repository used by the built-in definition hook Jobs
 ## @param builtinDefinitions.job.image.tag Image tag used by the built-in definition hook Jobs
 ## @param builtinDefinitions.job.image.pullPolicy Image pull policy used by the built-in definition hook Jobs
 ## @param builtinDefinitions.job.rolloutTimeoutSeconds Seconds to wait for the controller rollout and cert-manager CA injection
 ## @param builtinDefinitions.job.applyRetries Number of attempts to apply built-in definitions
 builtinDefinitions:
+  enabled: true
   job:
     image:
       repository: alpine/k8s
@@ -137,6 +139,24 @@ image:
   repository: oamdev/vela-workflow
   tag: latest
   pullPolicy: Always
+
+## @param priorityClassName Priority class of the controller's pods
+priorityClassName: ""
+
+## @param podDisruptionBudget.enabled Keep minAvailable controller pods through voluntary disruptions such as node drains. Needs replicaCount of 2 or more, above minAvailable
+## @param podDisruptionBudget.minAvailable Controller pods kept available, a number or a percentage of replicaCount (rounded up)
+podDisruptionBudget:
+  enabled: false
+  minAvailable: 1
+
+## @param metrics.serviceMonitor.enabled Scrape the controller's metrics port with a Prometheus Operator ServiceMonitor, through a metrics Service. Needs the ServiceMonitor CRD
+## @param metrics.serviceMonitor.interval Scrape interval, the Prometheus default when empty
+## @param metrics.serviceMonitor.labels Extra labels on the ServiceMonitor, such as the one a Prometheus selects by
+metrics:
+  serviceMonitor:
+    enabled: false
+    interval: ""
+    labels: {}
 
 ## @param resources.limits.cpu Workflow controller's cpu limit
 ## @param resources.limits.memory Workflow controller's memory limit

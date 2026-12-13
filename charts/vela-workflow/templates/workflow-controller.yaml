@@ -103,6 +103,9 @@ spec:
       {{- toYaml . | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ include "kubevela.serviceAccountName" . }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       securityContext:
       {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:
@@ -110,11 +113,6 @@ spec:
           securityContext:
           {{- toYaml .Values.securityContext | nindent 12 }}
           args:
-            - "-test.coverprofile=/workspace/data/e2e-profile.out"
-            - "__DEVEL__E2E"
-            - "-test.run=E2EMain"
-            - "-test.coverpkg=$(go list ./pkg/...| tr '
-' ','| sed 's/,$//g')"
             {{ if .Values.admissionWebhooks.enabled }}
             - "--use-webhook=true"
             - "--webhook-port={{ .Values.webhookService.port }}"
@@ -207,14 +205,18 @@ spec:
           {{- end }}
           resources:
           {{- toYaml .Values.resources | nindent 12 }}
-          {{ if .Values.admissionWebhooks.enabled }}
           ports:
-            - containerPort: {{ .Values.webhookService.port }}
-              name: webhook-server
+            - containerPort: 8080
+              name: metrics
               protocol: TCP
             - containerPort: {{ .Values.healthCheck.port }}
               name: healthz
               protocol: TCP
+          {{- if .Values.admissionWebhooks.enabled }}
+            - containerPort: {{ .Values.webhookService.port }}
+              name: webhook-server
+              protocol: TCP
+          {{- end }}
           readinessProbe:
             httpGet:
               path: /readyz
@@ -227,6 +229,7 @@ spec:
               port: healthz
             initialDelaySeconds: 90
             periodSeconds: 5
+          {{- if .Values.admissionWebhooks.enabled }}
           volumeMounts:
             - mountPath: {{ .Values.admissionWebhooks.certificate.mountPath }}
               name: tls-cert-vol

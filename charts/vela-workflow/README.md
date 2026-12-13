@@ -29,16 +29,17 @@ helm install --create-namespace -n vela-system workflow kubevela/vela-workflow -
 
 ### Core parameters
 
-| Name                                           | Description                                                                                                           | Value                                                                             |
-| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `systemDefinitionNamespace`                    | System definition namespace, if unspecified, will use built-in variable `.Release.Namespace`.                         | `nil`                                                                             |
-| `builtinDefinitions.job.image.repository`      | Image repository used by the built-in definition hook Jobs                                                            | `alpine/k8s`                                                                      |
-| `builtinDefinitions.job.image.tag`             | Image tag used by the built-in definition hook Jobs                                                                   | `1.34.13@sha256:4011c68d73de6803987509ad1ab9520124a27e31484e3f0e45f95a74ecac7a45` |
-| `builtinDefinitions.job.image.pullPolicy`      | Image pull policy used by the built-in definition hook Jobs                                                           | `IfNotPresent`                                                                    |
-| `builtinDefinitions.job.rolloutTimeoutSeconds` | Seconds to wait for the controller rollout and cert-manager CA injection                                              | `300`                                                                             |
-| `builtinDefinitions.job.applyRetries`          | Number of attempts to apply built-in definitions                                                                      | `6`                                                                               |
-| `concurrentReconciles`                         | concurrentReconciles is the concurrent reconcile number of the controller                                             | `4`                                                                               |
-| `ignoreWorkflowWithoutControllerRequirement`   | will determine whether to process the workflowrun without 'workflowrun.oam.dev/controller-version-require' annotation | `false`                                                                           |
+| Name                                           | Description                                                                                                                                                                                                                                                                               | Value                                                                             |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `systemDefinitionNamespace`                    | System definition namespace, if unspecified, will use built-in variable `.Release.Namespace`.                                                                                                                                                                                             | `nil`                                                                             |
+| `builtinDefinitions.enabled`                   | Apply the built-in WorkflowStepDefinitions. Each is applied only where it is missing or already this chart's, so KubeVela's own steps of the same names stay KubeVela's, and an uninstall deletes only those the chart applied. Setting it to false leaves any it applied before in place | `true`                                                                            |
+| `builtinDefinitions.job.image.repository`      | Image repository used by the built-in definition hook Jobs                                                                                                                                                                                                                                | `alpine/k8s`                                                                      |
+| `builtinDefinitions.job.image.tag`             | Image tag used by the built-in definition hook Jobs                                                                                                                                                                                                                                       | `1.34.13@sha256:4011c68d73de6803987509ad1ab9520124a27e31484e3f0e45f95a74ecac7a45` |
+| `builtinDefinitions.job.image.pullPolicy`      | Image pull policy used by the built-in definition hook Jobs                                                                                                                                                                                                                               | `IfNotPresent`                                                                    |
+| `builtinDefinitions.job.rolloutTimeoutSeconds` | Seconds to wait for the controller rollout and cert-manager CA injection                                                                                                                                                                                                                  | `300`                                                                             |
+| `builtinDefinitions.job.applyRetries`          | Number of attempts to apply built-in definitions                                                                                                                                                                                                                                          | `6`                                                                               |
+| `concurrentReconciles`                         | concurrentReconciles is the concurrent reconcile number of the controller                                                                                                                                                                                                                 | `4`                                                                               |
+| `ignoreWorkflowWithoutControllerRequirement`   | will determine whether to process the workflowrun without 'workflowrun.oam.dev/controller-version-require' annotation                                                                                                                                                                     | `false`                                                                           |
 
 ### KubeVela workflow parameters
 
@@ -96,6 +97,12 @@ helm install --create-namespace -n vela-system workflow kubevela/vela-workflow -
 | `image.repository`                  | Image repository                                                                                                                                           | `oamdev/vela-workflow` |
 | `image.tag`                         | Image tag                                                                                                                                                  | `latest`               |
 | `image.pullPolicy`                  | Image pull policy                                                                                                                                          | `Always`               |
+| `priorityClassName`                 | Priority class of the controller's pods                                                                                                                    | `""`                   |
+| `podDisruptionBudget.enabled`       | Keep minAvailable controller pods through voluntary disruptions such as node drains. Needs replicaCount of 2 or more, above minAvailable                   | `false`                |
+| `podDisruptionBudget.minAvailable`  | Controller pods kept available, a number or a percentage of replicaCount (rounded up)                                                                      | `1`                    |
+| `metrics.serviceMonitor.enabled`    | Scrape the controller's metrics port with a Prometheus Operator ServiceMonitor, through a metrics Service. Needs the ServiceMonitor CRD                    | `false`                |
+| `metrics.serviceMonitor.interval`   | Scrape interval, the Prometheus default when empty                                                                                                         | `""`                   |
+| `metrics.serviceMonitor.labels`     | Extra labels on the ServiceMonitor, such as the one a Prometheus selects by                                                                                | `{}`                   |
 | `resources.limits.cpu`              | Workflow controller's cpu limit                                                                                                                            | `500m`                 |
 | `resources.limits.memory`           | Workflow controller's memory limit                                                                                                                         | `1Gi`                  |
 | `resources.requests.cpu`            | Workflow controller's cpu request                                                                                                                          | `50m`                  |
@@ -128,6 +135,24 @@ helm install --create-namespace -n vela-system workflow kubevela/vela-workflow -
 | `kubeClient.burst`           | The burst for reconcile clients, default is 100                                                                            | `1000`          |
 | `kubeClient.userAgent`       | The user agent of the client, default is vela-workflow                                                                     | `vela-workflow` |
 
+
+## Built-in step definitions
+
+The chart applies its built-in WorkflowStepDefinitions from a hook Job after each install, upgrade and rollback, and
+deletes them before an uninstall. It only writes or deletes a definition that is missing or already the chart's: one
+this release applied, or one an older release made as a Helm template. A definition any other field manager has written
+to stays as it is, so on a KubeVela hub, KubeVela's steps of the same names stay KubeVela's.
+
+That includes your own changes. Once a definition is edited by hand (`kubectl edit`, `kubectl apply`) or by a GitOps
+tool, the chart stops updating it and leaves it in place on uninstall. To hand one back, delete it and upgrade the
+release.
+
+### Upgrading from 0.8.0 on a KubeVela hub
+
+Chart 0.8.0 overwrote KubeVela's step definitions of the same names (`request`, `notification`, `apply-object` and
+the rest) with its own, and its uninstall deleted them. This version leaves them alone rather than taking them back, so
+they keep 0.8.0's templates until KubeVela's chart applies its own again: upgrade the KubeVela release after upgrading
+this one. Uninstalling this chart no longer deletes them.
 
 ## Uninstallation
 
