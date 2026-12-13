@@ -1,6 +1,6 @@
 {{- if .Values.podDisruptionBudget.enabled }}
-{{- if lt (int .Values.replicaCount) 2 }}
-{{- fail "podDisruptionBudget.enabled needs replicaCount of 2 or more: a budget over one pod blocks every node drain" }}
+{{- if or (lt (int .Values.replicaCount) 2) (ge (int .Values.podDisruptionBudget.minAvailable) (int .Values.replicaCount)) }}
+{{- fail "podDisruptionBudget.enabled needs replicaCount of 2 or more and minAvailable below replicaCount: otherwise the budget blocks every node drain" }}
 {{- end }}
 apiVersion: policy/v1
 kind: PodDisruptionBudget

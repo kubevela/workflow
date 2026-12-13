@@ -7,7 +7,7 @@
 ## @param systemDefinitionNamespace System definition namespace, if unspecified, will use built-in variable `.Release.Namespace`.
 systemDefinitionNamespace:
 
-## @param builtinDefinitions.enabled Apply the built-in WorkflowStepDefinitions. Each is applied only where it is missing or already this chart's, so KubeVela's own steps of the same names stay KubeVela's, and an uninstall deletes only those the chart applied
+## @param builtinDefinitions.enabled Apply the built-in WorkflowStepDefinitions. Each is applied only where it is missing or already this chart's, so KubeVela's own steps of the same names stay KubeVela's, and an uninstall deletes only those the chart applied. Setting it to false leaves any it applied before in place
 ## @param builtinDefinitions.job.image.repository Image repository used by the built-in definition hook Jobs
 ## @param builtinDefinitions.job.image.tag Image tag used by the built-in definition hook Jobs
 ## @param builtinDefinitions.job.image.pullPolicy Image pull policy used by the built-in definition hook Jobs
@@ -143,7 +143,7 @@ image:
 ## @param priorityClassName Priority class of the controller's pods
 priorityClassName: ""
 
-## @param podDisruptionBudget.enabled Keep minAvailable controller pods through voluntary disruptions such as node drains. Needs replicaCount of 2 or more
+## @param podDisruptionBudget.enabled Keep minAvailable controller pods through voluntary disruptions such as node drains. Needs replicaCount of 2 or more, above minAvailable
 ## @param podDisruptionBudget.minAvailable Controller pods kept available
 podDisruptionBudget:
   enabled: false

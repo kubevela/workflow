@@ -209,13 +209,14 @@ spec:
             - containerPort: 8080
               name: metrics
               protocol: TCP
+            - containerPort: {{ .Values.healthCheck.port }}
+              name: healthz
+              protocol: TCP
           {{- if .Values.admissionWebhooks.enabled }}
             - containerPort: {{ .Values.webhookService.port }}
               name: webhook-server
               protocol: TCP
-            - containerPort: {{ .Values.healthCheck.port }}
-              name: healthz
-              protocol: TCP
+          {{- end }}
           readinessProbe:
             httpGet:
               path: /readyz
@@ -228,6 +229,7 @@ spec:
               port: healthz
             initialDelaySeconds: 90
             periodSeconds: 5
+          {{- if .Values.admissionWebhooks.enabled }}
           volumeMounts:
             - mountPath: {{ .Values.admissionWebhooks.certificate.mountPath }}
               name: tls-cert-vol
