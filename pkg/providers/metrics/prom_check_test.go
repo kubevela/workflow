@@ -98,3 +98,47 @@ func runMockPrometheusServer() *http.Server {
 	time.Sleep(3 * time.Second)
 	return &srv
 }
+
+func TestHandleFailCompare(t *testing.T) {
+	r := require.New(t)
+	cli := &test.MockClient{
+		MockCreate: func(ctx context.Context, obj client.Object, opts ...client.CreateOption) error {
+			return nil
+		},
+		MockGet: func(ctx context.Context, key client.ObjectKey, obj client.Object) error {
+			return nil
+		},
+	}
+	singleton.KubeClient.Set(cli)
+	wfCtx, err := context2.NewContext(context.Background(), "default", "v1", nil)
+	r.NoError(err)
+	vars := PromVars{Condition: ">=3", FailDuration: "30s"}
+
+	res, err := handleFailCompare(wfCtx, "step", "1", vars)
+	r.NoError(err)
+	r.False(res.Returns.Failed)
+	r.Contains(res.Returns.Message, "This is first failed checking.")
+	r.NotZero(getMetricsStatusTime(wfCtx, "step", "fail"))
+
+	firstFail := time.Now().Add(-10 * time.Second).Unix()
+	setMetricsStatusTime(wfCtx, "step", "fail", firstFail)
+
+	res, err = handleFailCompare(wfCtx, "step", "1", vars)
+	r.NoError(err)
+	r.False(res.Returns.Failed)
+	r.Contains(res.Returns.Message, "The failure has persisted for")
+	r.Equal(firstFail, getMetricsStatusTime(wfCtx, "step", "fail"))
+
+	setMetricsStatusTime(wfCtx, "step", "fail", time.Now().Add(-time.Minute).Unix())
+	res, err = handleFailCompare(wfCtx, "step", "1", vars)
+	r.NoError(err)
+	r.True(res.Returns.Failed)
+	r.Contains(res.Returns.Message, "The check has terminated.")
+
+	_, err = handleSuccessCompare(wfCtx, "step", "5", PromVars{Condition: ">=3", Duration: "5m"})
+	r.NoError(err)
+	res, err = handleFailCompare(wfCtx, "step", "1", vars)
+	r.NoError(err)
+	r.False(res.Returns.Failed)
+	r.Contains(res.Returns.Message, "This is first failed checking.")
+}
