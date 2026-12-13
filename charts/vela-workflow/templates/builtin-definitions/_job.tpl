@@ -43,6 +43,10 @@ metadata:
     "helm.sh/hook": {{ .hook }}
     "helm.sh/hook-weight": {{ .weight | quote }}
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+    {{- /* Argo CD runs a pre-upgrade hook on its first sync too, before the ServiceAccount exists; nothing it syncs needs keeping. */}}
+    {{- if eq .action "keep" }}
+    "argocd.argoproj.io/hook": Skip
+    {{- end }}
   labels:
     app: {{ $appLabel }}
     {{- include "kubevela.labels" $root | nindent 4 }}
