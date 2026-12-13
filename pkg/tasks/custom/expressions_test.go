@@ -262,7 +262,7 @@ func TestAConvertorEditingTheStepInPlaceLeavesItAsWritten(t *testing.T) {
 func TestStepFailsWhenItsOutputsCannotBeExported(t *testing.T) {
 	step := oamv1alpha1.WorkflowStep{WorkflowStepBase: oamv1alpha1.WorkflowStepBase{
 		Name: "notify", Type: "echo",
-		Properties: &runtime.RawExtension{Raw: []byte(`{"msg":"hi"}`)},
+		Properties: &runtime.RawExtension{Raw: []byte(`{"msg":"hi","component":"web"}`)},
 		Outputs:    oamv1alpha1.StepOutputs{{Name: "out", ValueFrom: "missing.path"}}}}
 	wfCtx := newWorkflowContextForTest(t)
 	pCtx := process.NewContext(process.ContextData{Name: "app", Namespace: "default"})
@@ -272,8 +272,10 @@ func TestStepFailsWhenItsOutputsCannotBeExported(t *testing.T) {
 	runner, err := gen(step, &types.TaskGeneratorOptions{})
 	require.NoError(t, err)
 
+	stepStatus := map[string]v1alpha1.StepStatus{}
 	status, operation, err := runner.Run(wfCtx, &types.TaskRunOptions{
 		PostStopHooks: []types.TaskPostStopHook{hooks.Output},
+		StepStatus:    stepStatus,
 	})
 	require.NoError(t, err)
 	require.Equal(t, v1alpha1.WorkflowStepPhaseFailed, status.Phase)
@@ -281,4 +283,5 @@ func TestStepFailsWhenItsOutputsCannotBeExported(t *testing.T) {
 	require.Contains(t, status.Message, "step notify")
 	require.Contains(t, status.Message, "missing.path")
 	require.True(t, operation.Terminated)
+	require.Equal(t, status, stepStatus["web"], "a step depending on the component name sees the failure")
 }

@@ -217,6 +217,7 @@ func (t *TaskLoader) makeTaskGenerator(templ string) (types.TaskGenerator, error
 						exec.wfStatus.Message = fmt.Sprintf("step %s: %s", step.Name, strings.TrimSpace(err.Error()))
 						stepStatus = exec.status()
 						operations = exec.operation()
+						hooks.SetAdditionalNameInStatus(options.StepStatus, step.Name, step.Properties, stepStatus)
 						return
 					}
 				}
