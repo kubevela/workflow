@@ -43,9 +43,16 @@ if [ -n "$WEBHOOK_CONFIGURATION" ]; then
   done
 fi
 
+own /tmp/apply
+set -- /tmp/apply/*.yaml
+if [ ! -e "$1" ]; then
+  echo "Every built-in definition is another installer's, nothing to apply"
+  exit 0
+fi
+
 attempt=1
 until kubectl apply --server-side --force-conflicts \
-  --field-manager=vela-workflow-builtin-definitions -f /definitions; do
+  --field-manager="$FIELD_MANAGER" -f /tmp/apply; do
   if [ "$attempt" -ge "$APPLY_RETRIES" ]; then
     echo "Giving up after $attempt attempts" >&2
     exit 1

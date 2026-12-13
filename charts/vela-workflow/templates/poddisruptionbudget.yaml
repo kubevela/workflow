@@ -1,0 +1,32 @@
+{{- $pdb := .Values.podDisruptionBudget | default dict -}}
+{{- if $pdb.enabled }}
+{{- $replicas := int .Values.replicaCount }}
+{{- $min := toString (ternary $pdb.minAvailable 1 (hasKey $pdb "minAvailable")) }}
+{{- if not (regexMatch "^[0-9]+%?$" $min) }}
+{{- fail (printf "podDisruptionBudget.minAvailable must be a whole number of pods or a percentage such as 50%%, not %s" $min) }}
+{{- end }}
+{{- /* Kubernetes rounds a percentage minAvailable up. */}}
+{{- $kept := int $min }}
+{{- if hasSuffix "%" $min }}
+{{- $kept = div (add (mul $replicas (trimSuffix "%" $min | int)) 99) 100 | int }}
+{{- end }}
+{{- if or (lt $replicas 2) (ge $kept $replicas) }}
+{{- fail (printf "podDisruptionBudget needs replicaCount of 2 or more and a minAvailable that leaves a pod to evict, or it blocks every node drain: replicaCount %d with minAvailable %s keeps %d" $replicas $min $kept) }}
+{{- end }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "kubevela.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kubevela.labels" . | nindent 4 }}
+spec:
+  {{- if hasSuffix "%" $min }}
+  minAvailable: {{ $min | quote }}
+  {{- else }}
+  minAvailable: {{ $kept }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "kubevela.selectorLabels" . | nindent 6 }}
+{{- end }}
