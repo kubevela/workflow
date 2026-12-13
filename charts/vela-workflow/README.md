@@ -142,8 +142,8 @@ The chart applies its built-in WorkflowStepDefinitions from a hook Job after eac
 deletes them before an uninstall. It only writes or deletes a definition that is missing or already the chart's: one
 this release applied, or one an older release made as a Helm template. A definition any other field manager has written
 to stays as it is, so on a KubeVela hub, KubeVela's steps of the same names stay KubeVela's. With
-`builtinDefinitions.enabled` false the chart renders neither Job, so it applies nothing and an uninstall leaves the
-definitions it applied before in place.
+`builtinDefinitions.enabled` false the chart renders no apply or delete Job, only the pre-upgrade keep Job, so it
+applies nothing and an uninstall leaves the definitions it applied before in place.
 
 That includes your own changes. Once a definition is edited by hand (`kubectl edit`, `kubectl apply`) or by a GitOps
 tool, the chart stops updating it and leaves it in place on uninstall. To hand one back, delete it and upgrade the
