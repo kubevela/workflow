@@ -1,4 +1,5 @@
-{{- if .Values.metrics.serviceMonitor.enabled }}
+{{- $serviceMonitor := (.Values.metrics | default dict).serviceMonitor | default dict -}}
+{{- if $serviceMonitor.enabled }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -24,7 +25,7 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kubevela.labels" . | nindent 4 }}
-    {{- with .Values.metrics.serviceMonitor.labels }}
+    {{- with $serviceMonitor.labels }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
 spec:
@@ -38,7 +39,7 @@ spec:
   endpoints:
     - port: metrics
       path: /metrics
-      {{- with .Values.metrics.serviceMonitor.interval }}
+      {{- with $serviceMonitor.interval }}
       interval: {{ . }}
       {{- end }}
 {{- end }}

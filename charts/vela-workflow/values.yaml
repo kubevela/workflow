@@ -144,7 +144,7 @@ image:
 priorityClassName: ""
 
 ## @param podDisruptionBudget.enabled Keep minAvailable controller pods through voluntary disruptions such as node drains. Needs replicaCount of 2 or more, above minAvailable
-## @param podDisruptionBudget.minAvailable Controller pods kept available
+## @param podDisruptionBudget.minAvailable Controller pods kept available, a number or a percentage of replicaCount (rounded up)
 podDisruptionBudget:
   enabled: false
   minAvailable: 1
