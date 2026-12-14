@@ -37,9 +37,11 @@ import (
 // definition does: the call's own response block is still incomplete when the
 // provider runs, so it must not be part of the inputs.
 func TestLegacyHTTPHelpersSendTheRequest(t *testing.T) {
-	// the provider reads its runtime parameters off the context, which falls back
-	// to the singleton client when the context carries none
+	// the provider reads its runtime parameters off the context, which falls back to
+	// the singleton client when the context carries none. Reading it first would run
+	// its loader, so the test clears it afterwards instead of restoring a value.
 	singleton.KubeClient.Set(&test.MockClient{})
+	t.Cleanup(func() { singleton.KubeClient.Set(nil) })
 
 	var requests int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
