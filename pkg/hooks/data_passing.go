@@ -63,7 +63,6 @@ func Input(ctx wfContext.Context, paramValue cue.Value, step oamv1alpha1.Workflo
 func Output(ctx wfContext.Context, taskValue cue.Value, step oamv1alpha1.WorkflowStep, status v1alpha1.StepStatus, stepStatus map[string]v1alpha1.StepStatus) error {
 	errMsg := ""
 	if wfTypes.IsStepFinish(status.Phase, status.Reason) {
-		SetAdditionalNameInStatus(stepStatus, step.Name, step.Properties, status)
 		for _, output := range step.Outputs {
 			v, err := value.LookupValueByScript(taskValue, output.ValueFrom)
 			if (err != nil && strings.Contains(err.Error(), "not exist") || v.Err() != nil) && !strings.Contains(output.ValueFrom, "$returns.") {
@@ -97,6 +96,11 @@ func Output(ctx wfContext.Context, taskValue cue.Value, step oamv1alpha1.Workflo
 			if err := ctx.SetVar(v, output.Name); err != nil {
 				errMsg += fmt.Sprintf("failed to set output %s: %s\n", output.Name, err.Error())
 			}
+		}
+		// On an error the caller still has the step's phase to settle, so it records
+		// the name itself.
+		if errMsg == "" {
+			SetAdditionalNameInStatus(stepStatus, step.Name, step.Properties, status)
 		}
 	}
 
