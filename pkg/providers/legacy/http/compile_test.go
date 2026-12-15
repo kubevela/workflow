@@ -24,6 +24,7 @@ import (
 	"testing"
 
 	"cuelang.org/go/cue"
+	"cuelang.org/go/cue/cuecontext"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/test"
 	"github.com/stretchr/testify/require"
 
@@ -31,6 +32,8 @@ import (
 
 	"github.com/kubevela/pkg/cue/cuex"
 	cuexruntime "github.com/kubevela/pkg/cue/cuex/runtime"
+
+	providertypes "github.com/kubevela/workflow/pkg/providers/types"
 )
 
 // The legacy helpers run through the compiler the same way a hand-written step
@@ -74,4 +77,36 @@ func TestLegacyHTTPHelpersSendTheRequest(t *testing.T) {
 			r.Equal(int64(http.StatusOK), status)
 		})
 	}
+}
+
+// The error paths of the provider: an input field that cannot be read, and a
+// request that never reaches a server. Codecov reported both as uncovered on #384.
+func TestLegacyHTTPHelpersReportErrors(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("an input field that is declared but not filled", func(t *testing.T) {
+		r := require.New(t)
+		// url is declared with no value, which is what the call's own response block
+		// looked like before this change: marshalling it to JSON fails.
+		value := cuecontext.New().CompileString(`url: string`)
+		r.NoError(value.Err())
+
+		_, err := doCall(ctx, &providertypes.LegacyParams[cue.Value]{Params: value})
+		r.Error(err)
+		r.Contains(err.Error(), "decode url")
+	})
+
+	t.Run("a request that cannot connect", func(t *testing.T) {
+		r := require.New(t)
+		singleton.KubeClient.Set(&test.MockClient{})
+		t.Cleanup(func() { singleton.KubeClient.Set(nil) })
+
+		internal, err := cuexruntime.NewInternalPackage("op", GetTemplate(), GetProviders())
+		r.NoError(err)
+		compiler := cuex.NewCompilerWithInternalPackages(internal)
+
+		_, err = compiler.CompileString(ctx, `import "vela/op"
+req: op.#HTTPDo & {method: "GET", url: "http://127.0.0.1:1/"}`)
+		r.Error(err)
+	})
 }
