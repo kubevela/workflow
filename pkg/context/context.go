@@ -177,7 +177,9 @@ func (wf *WorkflowContext) sync(ctx context.Context) error {
 	store := &corev1.ConfigMap{}
 	if EnableInMemoryContext {
 		MemStore.UpdateInMemoryContext(wf.store)
-	} else if err := cli.Get(ctx, types.NamespacedName{
+		return nil
+	}
+	if err := cli.Get(ctx, types.NamespacedName{
 		Name:      wf.store.Name,
 		Namespace: wf.store.Namespace,
 	}, store); err != nil {

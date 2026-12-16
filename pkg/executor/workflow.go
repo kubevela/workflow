@@ -269,7 +269,7 @@ func handleSuspendBackoffTime(wfCtx wfContext.Context, step v1alpha1.WorkflowSte
 		timeout := status.FirstExecuteTime.Add(duration)
 		if time.Now().Before(timeout) {
 			d := time.Until(timeout)
-			if duration < minTime {
+			if d < minTime {
 				minTime = d
 			}
 		}
