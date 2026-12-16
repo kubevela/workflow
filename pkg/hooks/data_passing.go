@@ -67,16 +67,23 @@ func Output(ctx wfContext.Context, taskValue cue.Value, step oamv1alpha1.Workflo
 		for _, output := range step.Outputs {
 			v, err := value.LookupValueByScript(taskValue, output.ValueFrom)
 			if (err != nil && strings.Contains(err.Error(), "not exist") || v.Err() != nil) && !strings.Contains(output.ValueFrom, "$returns.") {
+				var returns string
 				parts := strings.Split(output.ValueFrom, "output.")
-				if len(parts) > 1 {
-					if parts[0] == "" {
-						v, err = value.LookupValueByScript(taskValue, fmt.Sprintf("output.$returns.%s", strings.Join(parts[1:], ".")))
-					} else {
-						v, err = value.LookupValueByScript(taskValue, fmt.Sprintf("%soutput.$returns.%s", parts[0], strings.Join(parts[1:], ".")))
-					}
-
-				} else {
-					v, err = value.LookupValueByScript(taskValue, fmt.Sprintf("%s.$returns", output.ValueFrom))
+				switch {
+				case len(parts) > 1 && parts[0] == "":
+					returns = fmt.Sprintf("output.$returns.%s", strings.Join(parts[1:], "."))
+				case len(parts) > 1:
+					returns = fmt.Sprintf("%soutput.$returns.%s", parts[0], strings.Join(parts[1:], "."))
+				default:
+					returns = fmt.Sprintf("%s.$returns", output.ValueFrom)
+				}
+				// The provider's $returns is only a fallback: when it is not
+				// there either, the error is the path's own, the lookup's or
+				// the value's.
+				if rv, rerr := value.LookupValueByScript(taskValue, returns); rerr == nil {
+					v, err = rv, nil
+				} else if err == nil {
+					err = v.Err()
 				}
 			}
 			// if the error is not nil and the step is not skipped, return the error
