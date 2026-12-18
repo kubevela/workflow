@@ -20,6 +20,7 @@ import (
 	"context"
 	"crypto/tls"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -30,6 +31,7 @@ import (
 
 	"github.com/kubevela/workflow/pkg/utils/stepsecret"
 
+	"cuelang.org/go/cue"
 	"github.com/pkg/errors"
 	v1 "k8s.io/api/core/v1"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -251,10 +253,51 @@ func GetTemplate() string {
 	return template
 }
 
+// decodeInput reads one input field of the call into out, leaving out untouched
+// when the field is absent.
+func decodeInput(value cue.Value, path string, out any) error {
+	field := value.LookupPath(cue.ParsePath(path))
+	if !field.Exists() {
+		return nil
+	}
+	bs, err := field.MarshalJSON()
+	if err != nil {
+		return errors.Wrapf(err, "decode %s", path)
+	}
+	return json.Unmarshal(bs, out)
+}
+
+// doCall reads the inputs of the call and fills its response. The call's own response
+// block is not part of the inputs: it is still incomplete when the call runs, so
+// marshalling the whole value, as a generic provider would, fails before the
+// request is made.
+func doCall(ctx context.Context, params *providertypes.LegacyParams[cue.Value]) (cue.Value, error) {
+	value := params.Params
+	var inputs RequestVars
+	for _, field := range []struct {
+		path string
+		out  any
+	}{
+		{"method", &inputs.Method},
+		{"url", &inputs.URL},
+		{"request", &inputs.Request},
+		{"tls_config", &inputs.TLSConfig},
+	} {
+		if err := decodeInput(value, field.path, field.out); err != nil {
+			return value, err
+		}
+	}
+	response, err := runHTTP(ctx, &DoParams{Params: inputs, RuntimeParams: params.RuntimeParams})
+	if err != nil {
+		return value, err
+	}
+	return value.FillPath(cue.ParsePath("response"), response), nil
+}
+
 // GetProviders returns the providers
 func GetProviders() map[string]cuexruntime.ProviderFn {
 	return map[string]cuexruntime.ProviderFn{
-		"do": providertypes.LegacyGenericProviderFn[RequestVars, ResponseVars](Do),
+		"do": providertypes.LegacyNativeProviderFn(doCall),
 	}
 }
 
