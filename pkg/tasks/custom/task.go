@@ -286,10 +286,18 @@ func (t *TaskLoader) makeTaskGenerator(templ string) (types.TaskGenerator, error
 			}
 
 			// Check wfStatus (this reconcile), not stepStatus (the previous one).
-			// wfStatus starts at the neutral Succeeded default and is set to
-			// Running/Suspending/Failed by Wait()/Suspend()/err() if an action claimed a
-			// specific outcome while CompileString ran. Still holding the default means
-			// nothing claimed one, so a template error is ours to report.
+			// wfStatus starts at the neutral Succeeded default and is moved away from
+			// it by Wait() (Running), Suspend() (Suspending), err() and Fail() (Failed)
+			// and Skip() (Skipped). Still holding the default means no action claimed
+			// one of those outcomes while CompileString ran, so a template error is
+			// ours to report.
+			//
+			// Terminate() and Resume() are the exception: both claim success by setting
+			// Succeeded themselves, which this check cannot tell from the default, so a
+			// template error is reported over either of them. A terminating step keeps
+			// Terminate as its reason, because err() only fills in a reason that is
+			// still empty, and ends Failed with Reason Terminate.
+			// TestOutcomeClaimingActionWithATemplateError records both cases.
 			//
 			// Reading stepStatus instead meant that once a reconcile persisted Failed, every
 			// later reconcile skipped this check and returned the untouched Succeeded
