@@ -80,7 +80,7 @@ func Output(ctx wfContext.Context, taskValue cue.Value, step oamv1alpha1.Workflo
 				// The provider's $returns is only a fallback: when it is not
 				// there either, the error is the path's own, the lookup's or
 				// the value's.
-				if rv, rerr := value.LookupValueByScript(taskValue, returns); rerr == nil {
+				if rv, rerr := value.LookupValueByScript(taskValue, returns); rerr == nil && rv.Err() == nil {
 					v, err = rv, nil
 				} else if err == nil {
 					err = v.Err()
