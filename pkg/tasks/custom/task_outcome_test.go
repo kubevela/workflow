@@ -67,14 +67,21 @@ func TestOutcomeClaimingActionWithATemplateError(t *testing.T) {
 		t.Run(tc.provider, func(t *testing.T) {
 			r := require.New(t)
 			wfCtx := newWorkflowContextForTest(t)
+			// The provider records that it ran and claimed its outcome, so the
+			// assertions below cannot pass on a step whose action never ran.
+			var providerRan, claimed bool
 			compiler := cuex.NewCompilerWithInternalPackages(
 				pkgruntime.Must(cuexruntime.NewInternalPackage("test", "", map[string]cuexruntime.ProviderFn{
 					"terminate": providertypes.LegacyGenericProviderFn[any, any](func(ctx context.Context, val *providertypes.LegacyParams[any]) (*any, error) {
+						providerRan = true
 						val.RuntimeParams.Action.Terminate("I am terminated")
+						claimed = true
 						return nil, nil
 					}),
 					"resume": providertypes.LegacyGenericProviderFn[any, any](func(ctx context.Context, val *providertypes.LegacyParams[any]) (*any, error) {
+						providerRan = true
 						val.RuntimeParams.Action.Resume("I am resumed")
+						claimed = true
 						return nil, nil
 					}),
 				},
@@ -100,6 +107,8 @@ func TestOutcomeClaimingActionWithATemplateError(t *testing.T) {
 			r.NoError(err)
 			status, action, err := run.Run(wfCtx, &types.TaskRunOptions{})
 			r.NoError(err)
+			r.True(providerRan, "the provider ran, so its outcome claim is the one under test")
+			r.True(claimed, "the provider claimed its outcome before the template error")
 			r.Equal(v1alpha1.WorkflowStepPhaseFailed, status.Phase)
 			r.Contains(status.Message, "conflicting values")
 			switch tc.provider {
@@ -110,7 +119,10 @@ func TestOutcomeClaimingActionWithATemplateError(t *testing.T) {
 				r.Equal(types.StatusReasonTerminate, status.Reason)
 				r.True(action.Terminated, "the action still claimed its outcome")
 			case "resume":
+				// Resume claims success without leaving a reason behind, so
+				// err() fills in Execute and the step does not terminate.
 				r.Equal(types.StatusReasonExecute, status.Reason)
+				r.False(action.Terminated, "resume does not terminate the step")
 			}
 		})
 	}
