@@ -294,9 +294,11 @@ func (t *TaskLoader) makeTaskGenerator(templ string) (types.TaskGenerator, error
 			//
 			// Terminate() and Resume() are the exception: both claim success by setting
 			// Succeeded themselves, which this check cannot tell from the default, so a
-			// template error is reported over either of them. A terminating step keeps
-			// Terminate as its reason, because err() only fills in a reason that is
-			// still empty, and ends Failed with Reason Terminate.
+			// template error is reported over either of them. A terminating step ends
+			// Failed with Reason Terminate while it is under the error retry limit,
+			// because err() only fills in a reason that is still empty. Once
+			// checkErrorTimes reaches MaxWorkflowStepErrorRetryTimes it replaces that
+			// reason with FailedAfterRetries, so Terminate is not kept indefinitely.
 			// TestOutcomeClaimingActionWithATemplateError records both cases.
 			//
 			// Reading stepStatus instead meant that once a reconcile persisted Failed, every
