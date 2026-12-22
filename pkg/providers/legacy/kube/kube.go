@@ -20,6 +20,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"fmt"
 
 	"cuelang.org/go/cue"
 	"cuelang.org/go/cue/cuecontext"
@@ -121,6 +122,9 @@ type ResourceVars struct {
 	Resource *unstructured.Unstructured `json:"value"`
 	Filter   *ListFilter                `json:"filter,omitempty"`
 	Cluster  string                     `json:"cluster,omitempty"`
+	// Patch is not part of #Apply any more. It is decoded only so that a
+	// template which still sets one is refused instead of applied without it.
+	Patch json.RawMessage `json:"patch,omitempty"`
 }
 
 // ResourceReturns .
@@ -144,6 +148,9 @@ func getHandlers(runtimeParams providertypes.RuntimeParams) *providertypes.KubeH
 
 // Apply create or update CR in cluster.
 func Apply(ctx context.Context, params *ResourceParams) (*ResourceReturns, error) {
+	if len(params.Params.Patch) > 0 {
+		return nil, fmt.Errorf("#Apply does not apply a patch, use #Patch instead")
+	}
 	workload := params.Params.Resource
 	handlers := getHandlers(params.RuntimeParams)
 	if workload.GetNamespace() == "" {
