@@ -72,8 +72,8 @@ func (h *ValidatingHandler) ValidateWorkflow(ctx context.Context, wr *v1alpha1.W
 				errs = append(errs, field.Invalid(field.NewPath("spec", "workflowSpec", "steps", "subSteps"), sub.Name, "duplicated step name"))
 			}
 			stepName[sub.Name] = nil
-			if step.Timeout != "" {
-				errs = append(errs, h.ValidateTimeout(step.Name, step.Timeout)...)
+			if sub.Timeout != "" {
+				errs = append(errs, h.ValidateTimeout(sub.Name, sub.Timeout)...)
 			}
 		}
 	}
