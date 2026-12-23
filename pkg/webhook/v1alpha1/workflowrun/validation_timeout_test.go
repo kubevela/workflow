@@ -34,11 +34,12 @@ func TestValidateWorkflowSubStepTimeout(t *testing.T) {
 	for name, tc := range map[string]struct {
 		step, sub string
 		wantErr   string
+		wantField string
 	}{
 		"valid sub-step timeout":                  {sub: "5s"},
-		"invalid sub-step timeout":                {sub: "soon", wantErr: "inner"},
-		"invalid sub-step timeout, valid on step": {step: "5s", sub: "soon", wantErr: "inner"},
-		"invalid step timeout is reported once":   {step: "soon", sub: "5s", wantErr: "group"},
+		"invalid sub-step timeout":                {sub: "soon", wantErr: "inner", wantField: "spec.workflowSpec.steps.subSteps.timeout"},
+		"invalid sub-step timeout, valid on step": {step: "5s", sub: "soon", wantErr: "inner", wantField: "spec.workflowSpec.steps.subSteps.timeout"},
+		"invalid step timeout is reported once":   {step: "soon", sub: "5s", wantErr: "group", wantField: "spec.workflowSpec.steps.timeout"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			step := oamv1alpha1.WorkflowStep{
@@ -54,6 +55,7 @@ func TestValidateWorkflowSubStepTimeout(t *testing.T) {
 			}
 			require.Len(t, errs, 1)
 			require.Equal(t, tc.wantErr, errs[0].BadValue)
+			require.Equal(t, tc.wantField, errs[0].Field)
 			require.Contains(t, errs[0].Detail, "invalid timeout")
 		})
 	}
