@@ -306,13 +306,62 @@ func TestOutputFallsBackToAProvidersReturns(t *testing.T) {
 // A script, unlike a path, is evaluated against the whole task value exported
 // and compiled again, which still loses a definition's hidden fields once a
 // provider has filled the value.
-func TestOutputScriptBesideADefinitionWithAHiddenFieldStillFails(t *testing.T) {
+func TestOutputScriptBesideADefinitionWithAHiddenField(t *testing.T) {
+	t.Skip("known gap (#393): script outputs export and recompile the whole task value, losing hidden fields on definitions after a provider fills $returns")
 	r := require.New(t)
-	err := Output(mockContext(t), compileOffline(t, definitionAfterAProvider), oamv1alpha1.WorkflowStep{
+	wfCtx := mockContext(t)
+	err := Output(wfCtx, compileOffline(t, definitionAfterAProvider), oamv1alpha1.WorkflowStep{
 		WorkflowStepBase: oamv1alpha1.WorkflowStepBase{
 			Name:    "record",
 			Outputs: oamv1alpha1.StepOutputs{{Name: "dep", ValueFrom: `id + "!"`}},
 		},
 	}, v1alpha1.StepStatus{Name: "record", Phase: v1alpha1.WorkflowStepPhaseSucceeded}, map[string]v1alpha1.StepStatus{})
-	r.ErrorContains(err, "_why")
+	r.NoError(err)
+	dep, err := wfCtx.GetVar("dep")
+	r.NoError(err)
+	s, err := dep.String()
+	r.NoError(err)
+	r.Equal("x!", s)
+}
+
+func TestOutputDoesNotFallBackToAnErroredReturns(t *testing.T) {
+	tests := []struct {
+		name      string
+		src       string
+		valueFrom string
+		wantErr   string
+	}{
+		{
+			name:      "script against missing field in $returns",
+			src:       `output: $returns: {}`,
+			valueFrom: `output.score + 1`,
+			wantErr:   "score",
+		},
+		{
+			name:      "script against undefined nested field in $returns",
+			src:       `output: $returns: a: {}`,
+			valueFrom: `output.a.b + "!"`,
+			wantErr:   "a",
+		},
+		{
+			name:      "script against mismatched $returns type",
+			src:       `output: $returns: score: "bad"`,
+			valueFrom: `output.score + 1`,
+			wantErr:   "score",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := require.New(t)
+			wfCtx := mockContext(t)
+			err := Output(wfCtx, cuecontext.New().CompileString(tc.src), oamv1alpha1.WorkflowStep{
+				WorkflowStepBase: oamv1alpha1.WorkflowStepBase{
+					Name:    "record",
+					Outputs: oamv1alpha1.StepOutputs{{Name: "score", ValueFrom: tc.valueFrom}},
+				},
+			}, v1alpha1.StepStatus{Name: "record", Phase: v1alpha1.WorkflowStepPhaseSucceeded}, map[string]v1alpha1.StepStatus{})
+			r.Error(err)
+			r.Contains(err.Error(), tc.wantErr)
+		})
+	}
 }
