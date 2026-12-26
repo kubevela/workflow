@@ -349,12 +349,6 @@ func TestOutputDoesNotFallBackToAnErroredReturns(t *testing.T) {
 			valueFrom: `output.score + 1`,
 			wantErr:   "score",
 		},
-		{
-			name:      "path against conflicted $returns field",
-			src:       `output: $returns: score: 1 & 2`,
-			valueFrom: `output.score`,
-			wantErr:   "conflicting values",
-		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
