@@ -45,11 +45,11 @@ spec:
         							image: parameter.image
 
         							if parameter.args == _|_ {
-        								command: ["vela", "addon", parameter.operation, parameter.addonName]
+        								args: ["addon", parameter.operation, parameter.addonName]
         							}
 
         							if parameter.args != _|_ {
-        								command: ["vela", "addon", parameter.operation, parameter.addonName] + parameter.args
+        								args: ["addon", parameter.operation, parameter.addonName] + parameter.args
         							}
         						},
         					]
@@ -66,25 +66,28 @@ spec:
         		"workflow.oam.dev/session": context.stepSessionID
         	}}]
         }
+        // The Job has failed once its retries are spent: it reports a Failed condition, or more failed pods than its backoffLimit.
+        let jobFailed = len([
+        	if job.value.status.conditions != _|_ for c in job.value.status.conditions if c.type == "Failed" && c.status == "True" {c},
+        	if job.value.status.failed != _|_ if job.value.status.failed > job.value.spec.backoffLimit {job.value.status.failed},
+        ]) > 0
         fail: op.#Steps & {
-        	if job.value.status.failed != _|_ {
-        		if job.value.status.failed > 2 {
-        			breakWorkflow: op.#Fail & {
-        				message: "enable addon failed"
-        			}
+        	if jobFailed {
+        		breakWorkflow: op.#Fail & {
+        			message: "addon " + parameter.operation + " failed"
         		}
         	}
         }
         wait: op.#ConditionalWait & {
-        	continue: job.value.status.succeeded != _|_ && job.value.status.succeeded > 0
+        	continue: [if job.value.status.succeeded != _|_ {job.value.status.succeeded > 0}, false][0]
         }
         parameter: {
         	// +usage=Specify the name of the addon.
         	addonName: string
         	// +usage=Specify addon enable args.
         	args?: [...string]
-        	// +usage=Specify the image
-        	image: *"oamdev/vela-cli:v1.6.4" | string
+        	// +usage=Specify the vela-cli image, matching the installed KubeVela version
+        	image: *"oamdev/vela-cli:v1.12.0" | string
         	// +usage=operation for the addon
         	operation: *"enable" | "upgrade" | "disable"
         	// +usage=specify serviceAccountName want to use
